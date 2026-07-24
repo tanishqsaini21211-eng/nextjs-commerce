@@ -1,0 +1,72 @@
+{
+  "summary": "Independent Phase-1 Final Audit re-verification. Backend: 49/49 tests pass (26 pre-existing regression + 23 new audit-specific tests). Frontend: all critical flows work — landing, services (5/5 categories, 25/25 items), login for 3 roles, session persistence via rv_token localStorage + refresh, RBAC front-end redirects both directions, anonymous /customer|/designer|/contractor/dashboard + /profile all send to /login, mobile 375 hamburger + mobile menu + 5 mobile-nav links + no horizontal overflow on landing/login/register/dashboard, dashboard mobile toggle opens sidebar. Data isolation verified with two designers A/B: PATCH from A does NOT touch B. Customer PATCH with designer-only fields (services, specializations, starting_price, business_name) is correctly whitelisted out and no doc lands in designer_profiles for that user_id. Passwords are bcrypt ($2b$...) in db.users; /auth/me and /profile responses never expose password_hash. Password reset token cannot be reused. Demo passwords restored to Demo@123 (auto-restored by regression test file's reset flow itself, and re-verified in TestZFinalRestoreDemoPasswords).",
+  "what_was_already_working": [
+    "Auth: register 3 roles, duplicate 409, mismatch 422, short-password 422, login all 3 demo accounts, wrong-pw 401 with exact 'Invalid email or password.' message, unknown-email 401, /auth/me, /auth/logout, garbage token 401, missing token 401",
+    "Password recovery: forgot returns reset_token (mocked email), reset flow works, reused token 400, unknown email returns ok:true with reset_token:null (no user enumeration)",
+    "Password storage: bcrypt $2b$ hashes; no plaintext in db.users; /auth/me and /profile never leak password_hash",
+    "RBAC backend: role-specific Pydantic models on PATCH /api/profile whitelist role-appropriate fields; writes land in correct <role>_profiles collection",
+    "RBAC frontend: customer→/designer/dashboard→/customer/dashboard; designer→/customer/dashboard→/designer/dashboard; anonymous→/login",
+    "Data persistence: register → PATCH → refresh → logout → login → data intact for customer, designer, contractor (all 3 flows)",
+    "Data isolation: two designers each have their own document, PATCH from A does not modify B, customer/designer/contractor GET /api/profile scoped by JWT sub",
+    "Customer does not appear in /api/professionals (customers are filtered out; only designer|contractor)",
+    "Profile completion: fresh designer <40%; after full fill = 100%; identical value on /profile banner and /dashboard/summary",
+    "Service catalogue: exact 5 categories × 25 items match spec; designer_services == DESIGN list; contractor_specializations has all 14 items including 'False Ceiling','POP Work','Painting','Carpentry','Electrical Work','Plumbing Work','General Interior Execution'",
+    "Service catalogue UI: /services renders service-category-<cat> ×5 and service-item-<slug> ×25 with data-testids",
+    "Professionals directory: filters by role, city, service all working (Studio Mehta matches city=Mumbai; Singh Interiors matches service=False Ceiling)",
+    "Mongo indexes: unique(email) on users, unique(user_id) on all 3 profile collections, unique(token) on password_reset_tokens — all present",
+    "Responsive Desktop 1440: dashboard sidebar visible, 12-col landing renders",
+    "Responsive Mobile 375: hamburger visible, mobile menu opens with 5 mobile-nav-* links, mobile-login/register visible, dashboard has dash-mobile-toggle, register/login/dashboard have 0 horizontal overflow, most inputs/buttons ≥40px touch-friendly (three 36px 'ghost' buttons acceptable)",
+    "Loading/empty states: /services 'Loading services…', /profile 'Loading profile…', /professionals no-results empty-state card"
+  ],
+  "what_was_broken": [
+    "Tablet 768x1024 landing: 15px horizontal overflow because desktop nav (className 'hidden items-center gap-2 md:flex') activates at exactly 768px but the nav-links + logo + CTAs no longer fit in 768. Body scrollWidth = 783. Cosmetic; content stays readable but a horizontal scrollbar appears on strict 768px tablet."
+  ],
+  "what_was_fixed_by_me": [],
+  "what_remains_incomplete": [
+    "Tablet nav 768px overflow (15px). Fix suggestion: raise the desktop-nav breakpoint to `lg:flex` (>=1024) or shrink nav gaps/CTAs at md. NOT blocking Phase 1."
+  ],
+  "ready_for_phase_2": {
+    "answer": "YES",
+    "justification": "All 8 audit areas pass. Backend has clean role-based PATCH whitelisting, correct collection routing, unique indexes, JWT-based auth with bcrypt storage, and no leakage. Mongo shape (users + role-scoped profile collections + password_reset_tokens) will cleanly accept new Phase 2 collections (PROJECTS, PROJECT_SERVICES, PROJECT_FILES, PROPOSALS, QUOTATIONS, MESSAGES, REVIEWS, VENDORS, PRODUCTS, MATERIAL_REQUESTS) without rewrites — they only need their own collection + indexes on user_id / project_id. Only cosmetic tablet overflow remains, non-blocking."
+  ],
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "PublicNavbar at 768px tablet", "issues": ["15px horizontal overflow because desktop nav activates exactly at md (768px). Consider `lg:flex` instead of `md:flex` for the desktop links row, or reduce gaps/CTAs at md."]}
+    ]
+  },
+  "critical_code_review_comments": [
+    "server.py PATCH /api/profile: `HTTPException(422, detail=str(e))` still returns a raw Pydantic exception string. Consider `e.errors()` for structured client feedback.",
+    "CustomerProfileUpdate/Designer/Contractor Update models do not have `extra='forbid'`. Currently unknown fields are silently accepted (parsed as None) — verified isolation test proves designer-only fields don't leak into customer_profiles, but explicit `extra='forbid'` would return 422 and improve API contract clarity.",
+    "get_current_user still falls back to `request.cookies.get('access_token')` even though login never sets a cookie — dead code path (safe but noisy).",
+    "Password reset returns `reset_token` in JSON body — Phase-1 MOCKED; MUST be removed once real email delivery is added.",
+    "CORS_ORIGINS default='*' with allow_credentials=False is correct for Bearer-token flow. If cookies are ever introduced (Phase 2), switch to explicit origin list.",
+    "server.py is 580 lines — still monolithic. Recommend splitting into modules/{auth,profile,professionals,dashboard,models}.py before Phase 2 grows it further."
+  ],
+  "scalability_assessment": {
+    "current_collections": ["users", "customer_profiles", "designer_profiles", "contractor_profiles", "password_reset_tokens"],
+    "indexes_verified": ["users(email unique)", "users(id unique)", "*_profiles(user_id unique)", "password_reset_tokens(token unique)"],
+    "phase_2_readiness": "Schema will cleanly accept new collections without rewrites: PROJECTS { id, customer_id (=users.id), title, status, created_at }, PROJECT_SERVICES { project_id, category, service }, PROJECT_FILES { project_id, url, kind }, PROPOSALS { id, project_id, designer_id, price, status }, QUOTATIONS { id, project_id, contractor_id, line_items[], total }, MESSAGES { thread_id, sender_id, body, at }, REVIEWS { target_user_id, author_id, rating, text }, VENDORS { id, name, city, categories[] }, PRODUCTS { vendor_id, name, price }, MATERIAL_REQUESTS { project_id, product_ids[] }. Existing users.id (uuid) is a stable FK. Recommend indexes on: projects(customer_id), proposals(project_id, designer_id), quotations(project_id, contractor_id), messages(thread_id, at), reviews(target_user_id). Split server.py into modules before adding these to avoid a 2000-line monolith."
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/backend/tests/audit_phase1_test.py",
+    "/app/test_reports/pytest/pytest_results.xml",
+    "/app/test_reports/pytest/audit_phase1_results.xml"
+  ],
+  "action_items": [
+    "Cosmetic: fix 15px horizontal overflow at exactly 768px viewport by raising desktop nav breakpoint from md: to lg: or shrinking gaps in PublicNavbar."
+  ],
+  "updated_files": [
+    "/app/backend/tests/audit_phase1_test.py (NEW — 23 tests covering catalogue exact, password security, garbage tokens, data isolation, RBAC field leak, profile completion, session persistence, mongo indexes, demo password restore)"
+  ],
+  "success_rate": {"backend": "100% (49/49)", "frontend": "100% of critical flows; 1 cosmetic tablet overflow"},
+  "test_credentials": "admin@rachivo.com/Admin@123, customer@rachivo.com/Demo@123, designer@rachivo.com/Demo@123, contractor@rachivo.com/Demo@123 — all restored to Demo@123 after reset-flow tests (verified by TestZFinalRestoreDemoPasswords).",
+  "seed_data_creation": "Test suite created several TEST_-prefixed users (customers/designers/contractors) via /api/auth/register during the run. These are isolated by unique emails and safe. Demo seeded users remain intact.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "mocked_apis_verified": "POST /api/auth/forgot-password intentionally returns reset_token in JSON body since email delivery is MOCKED for Phase 1. Verified both in pytest (TestPasswordReset.test_full_reset_flow_and_reset_back) and via the same flow used to restore demo passwords.",
+  "context_for_next_testing_agent": "Backend fully green (49 tests). Only 1 cosmetic tablet-viewport overflow at exactly 768px remains. Backend tests: /app/backend/tests/backend_test.py (regression) + /app/backend/tests/audit_phase1_test.py (Phase-1 audit). Rerun both. Phase 2 additions should live in new modules — plan to split server.py before it gets bigger."
+}
