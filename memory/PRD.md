@@ -42,6 +42,16 @@ Phase 1 (delivered): responsive web app (React + FastAPI + MongoDB) foundation. 
 - ✅ Role dashboards + Profile page + Settings page + Placeholder for Phase-2 sub-routes
 - ✅ 26/26 backend pytest tests pass, all critical frontend flows verified
 
+## Phase 1 Final Audit (2026-02, iteration 3)
+- ✅ 49/49 backend pytest tests pass (regression + audit suite)
+- ✅ RBAC verified backend + frontend (customer→designer redirect, anonymous→login)
+- ✅ Data isolation verified with two designer accounts A/B
+- ✅ Data persistence: register→profile→save→refresh→logout→login → data intact for all 3 roles
+- ✅ Password storage: bcrypt $2b$ hashes only, no plaintext, no leaks in /me or /profile
+- ✅ Service catalogue: exact 5 categories × 25 items match spec; 14 contractor specializations
+- ✅ Responsive verified at 375 / 768 / 1024 / 1440 — zero horizontal overflow after tablet-nav fix (lg: breakpoint)
+- ✅ Password reset token single-use; demo passwords restored to Demo@123
+
 ## Prioritized backlog
 
 ### P0 (next up)
