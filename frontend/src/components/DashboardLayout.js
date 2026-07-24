@@ -82,7 +82,10 @@ export default function DashboardLayout({ children }) {
       try {
         const { data } = await api.get("/notifications", { params: { only_unread: true } });
         if (!cancelled) setUnread(data.unread_count || 0);
-      } catch (_e) { /* silent */ }
+      } catch (fetchErr) {
+        // Non-critical: unread badge poll — log at debug so it doesn't spam the console
+        if (process.env.NODE_ENV !== "production") console.debug("Unread poll failed:", fetchErr?.message);
+      }
     };
     fetchUnread();
     const t = setInterval(fetchUnread, 30000);

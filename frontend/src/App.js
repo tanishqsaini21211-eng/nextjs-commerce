@@ -30,9 +30,28 @@ import PortfolioManager from "@/pages/portfolio/PortfolioManager";
 import Verifications from "@/pages/verifications/Verifications";
 import PublicPro from "@/pages/pros/PublicPro";
 
+// Placeholder sub-routes (extracted to module scope so the array reference is stable
+// across renders and doesn't trigger unnecessary <Routes> reconciliation).
+const PLACEHOLDER_ROUTES = [
+  ["/customer/dashboard/messages", "Messages", "Chat with designers and contractors soon."],
+  ["/customer/dashboard/saved", "Saved Professionals", "Bookmark designers and contractors soon."],
+  ["/customer/dashboard/reviews", "Reviews", "Leave and read reviews soon."],
+  ["/designer/dashboard/active", "Active Projects", "Manage active engagements soon."],
+  ["/designer/dashboard/messages", "Messages", "Chat with customers soon."],
+  ["/contractor/dashboard/active", "Active Projects", "Manage active work soon."],
+  ["/contractor/dashboard/messages", "Messages", "Chat with customers soon."],
+];
+
+// Role arrays used by <ProtectedRoute roles={...}> — extracted so the array
+// identity doesn't change on every render.
+const CUSTOMER_ROLES = ["customer"];
+const DESIGNER_ROLES = ["designer"];
+const CONTRACTOR_ROLES = ["contractor"];
+
 function RoleDashboardRoute({ role }) {
+  const roles = React.useMemo(() => [role], [role]);
   return (
-    <ProtectedRoute roles={[role]}>
+    <ProtectedRoute roles={roles}>
       <Dashboard />
     </ProtectedRoute>
   );
@@ -70,15 +89,7 @@ function App() {
           <Route path="/contractor/dashboard" element={<RoleDashboardRoute role="contractor" />} />
 
           {/* Placeholder sub-routes (Phase 2+) */}
-          {[
-            ["/customer/dashboard/messages", "Messages", "Chat with designers and contractors soon."],
-            ["/customer/dashboard/saved", "Saved Professionals", "Bookmark designers and contractors soon."],
-            ["/customer/dashboard/reviews", "Reviews", "Leave and read reviews soon."],
-            ["/designer/dashboard/active", "Active Projects", "Manage active engagements soon."],
-            ["/designer/dashboard/messages", "Messages", "Chat with customers soon."],
-            ["/contractor/dashboard/active", "Active Projects", "Manage active work soon."],
-            ["/contractor/dashboard/messages", "Messages", "Chat with customers soon."],
-          ].map(([path, title, note]) => (
+          {PLACEHOLDER_ROUTES.map(([path, title, note]) => (
             <Route
               key={path}
               path={path}
@@ -91,32 +102,32 @@ function App() {
           ))}
 
           {/* Phase 2 · Customer projects */}
-          <Route path="/customer/dashboard/projects" element={<ProtectedRoute roles={["customer"]}><MyProjects /></ProtectedRoute>} />
-          <Route path="/customer/dashboard/projects/new" element={<ProtectedRoute roles={["customer"]}><ProjectWizard /></ProtectedRoute>} />
-          <Route path="/customer/dashboard/projects/:id/edit" element={<ProtectedRoute roles={["customer"]}><ProjectWizard /></ProtectedRoute>} />
-          <Route path="/customer/dashboard/projects/:id" element={<ProtectedRoute roles={["customer"]}><ProjectDetail /></ProtectedRoute>} />
+          <Route path="/customer/dashboard/projects" element={<ProtectedRoute roles={CUSTOMER_ROLES}><MyProjects /></ProtectedRoute>} />
+          <Route path="/customer/dashboard/projects/new" element={<ProtectedRoute roles={CUSTOMER_ROLES}><ProjectWizard /></ProtectedRoute>} />
+          <Route path="/customer/dashboard/projects/:id/edit" element={<ProtectedRoute roles={CUSTOMER_ROLES}><ProjectWizard /></ProtectedRoute>} />
+          <Route path="/customer/dashboard/projects/:id" element={<ProtectedRoute roles={CUSTOMER_ROLES}><ProjectDetail /></ProtectedRoute>} />
           {/* Customer proposals is a redirect to My Projects list — proposals are read inline on the project page */}
           <Route path="/customer/dashboard/proposals" element={<Navigate to="/customer/dashboard/projects" replace />} />
 
           {/* Phase 3 · Professional marketplace */}
-          <Route path="/designer/dashboard/discover" element={<ProtectedRoute roles={["designer"]}><ProjectMarketplace /></ProtectedRoute>} />
-          <Route path="/designer/dashboard/discover/:id" element={<ProtectedRoute roles={["designer"]}><MarketplaceProjectDetail /></ProtectedRoute>} />
-          <Route path="/designer/dashboard/proposals" element={<ProtectedRoute roles={["designer"]}><MyProposals /></ProtectedRoute>} />
-          <Route path="/contractor/dashboard/discover" element={<ProtectedRoute roles={["contractor"]}><ProjectMarketplace /></ProtectedRoute>} />
-          <Route path="/contractor/dashboard/discover/:id" element={<ProtectedRoute roles={["contractor"]}><MarketplaceProjectDetail /></ProtectedRoute>} />
-          <Route path="/contractor/dashboard/quotations" element={<ProtectedRoute roles={["contractor"]}><MyProposals /></ProtectedRoute>} />
+          <Route path="/designer/dashboard/discover" element={<ProtectedRoute roles={DESIGNER_ROLES}><ProjectMarketplace /></ProtectedRoute>} />
+          <Route path="/designer/dashboard/discover/:id" element={<ProtectedRoute roles={DESIGNER_ROLES}><MarketplaceProjectDetail /></ProtectedRoute>} />
+          <Route path="/designer/dashboard/proposals" element={<ProtectedRoute roles={DESIGNER_ROLES}><MyProposals /></ProtectedRoute>} />
+          <Route path="/contractor/dashboard/discover" element={<ProtectedRoute roles={CONTRACTOR_ROLES}><ProjectMarketplace /></ProtectedRoute>} />
+          <Route path="/contractor/dashboard/discover/:id" element={<ProtectedRoute roles={CONTRACTOR_ROLES}><MarketplaceProjectDetail /></ProtectedRoute>} />
+          <Route path="/contractor/dashboard/quotations" element={<ProtectedRoute roles={CONTRACTOR_ROLES}><MyProposals /></ProtectedRoute>} />
 
           {/* Phase 4 · Workspace + notifications */}
-          <Route path="/customer/dashboard/workspace/:id" element={<ProtectedRoute roles={["customer"]}><Workspace /></ProtectedRoute>} />
-          <Route path="/designer/dashboard/workspace/:id" element={<ProtectedRoute roles={["designer"]}><Workspace /></ProtectedRoute>} />
-          <Route path="/contractor/dashboard/workspace/:id" element={<ProtectedRoute roles={["contractor"]}><Workspace /></ProtectedRoute>} />
+          <Route path="/customer/dashboard/workspace/:id" element={<ProtectedRoute roles={CUSTOMER_ROLES}><Workspace /></ProtectedRoute>} />
+          <Route path="/designer/dashboard/workspace/:id" element={<ProtectedRoute roles={DESIGNER_ROLES}><Workspace /></ProtectedRoute>} />
+          <Route path="/contractor/dashboard/workspace/:id" element={<ProtectedRoute roles={CONTRACTOR_ROLES}><Workspace /></ProtectedRoute>} />
           <Route path="/notifications" element={<ProtectedRoute><Notifications /></ProtectedRoute>} />
 
           {/* Phase 5 · Trust: portfolio, verifications, public profile, reviews */}
-          <Route path="/designer/dashboard/portfolio" element={<ProtectedRoute roles={["designer"]}><PortfolioManager /></ProtectedRoute>} />
-          <Route path="/contractor/dashboard/portfolio" element={<ProtectedRoute roles={["contractor"]}><PortfolioManager /></ProtectedRoute>} />
-          <Route path="/designer/dashboard/verifications" element={<ProtectedRoute roles={["designer"]}><Verifications /></ProtectedRoute>} />
-          <Route path="/contractor/dashboard/verifications" element={<ProtectedRoute roles={["contractor"]}><Verifications /></ProtectedRoute>} />
+          <Route path="/designer/dashboard/portfolio" element={<ProtectedRoute roles={DESIGNER_ROLES}><PortfolioManager /></ProtectedRoute>} />
+          <Route path="/contractor/dashboard/portfolio" element={<ProtectedRoute roles={CONTRACTOR_ROLES}><PortfolioManager /></ProtectedRoute>} />
+          <Route path="/designer/dashboard/verifications" element={<ProtectedRoute roles={DESIGNER_ROLES}><Verifications /></ProtectedRoute>} />
+          <Route path="/contractor/dashboard/verifications" element={<ProtectedRoute roles={CONTRACTOR_ROLES}><Verifications /></ProtectedRoute>} />
           <Route path="/pros/:id" element={<PublicPro />} />
 
           <Route

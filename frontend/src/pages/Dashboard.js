@@ -58,7 +58,7 @@ export default function Dashboard() {
               Welcome back, {user?.full_name?.split(" ")[0] || "there"}.
             </h1>
             <p className="mt-1 text-sm text-neutral-500">
-              Here's your Rachivo Phase 1 workspace.
+              Here&apos;s your Rachivo Phase 1 workspace.
             </p>
           </div>
           <Link to={cta.to || "/profile"} data-testid="dash-primary-cta">
@@ -119,7 +119,7 @@ export default function Dashboard() {
             </p>
             <ul className="mt-4 space-y-3">
               {(data?.recent_activity || []).map((r, i) => (
-                <li key={i} className="flex items-center justify-between border-b border-[#efece6] pb-3 last:border-none last:pb-0">
+                <li key={`${r.kind}-${r.at || i}`} className="flex items-center justify-between border-b border-[#efece6] pb-3 last:border-none last:pb-0">
                   <div>
                     <p className="text-sm font-medium">{r.label}</p>
                     <p className="text-xs text-neutral-500">

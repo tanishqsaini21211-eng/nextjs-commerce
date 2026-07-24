@@ -1,0 +1,46 @@
+{
+  "summary": "Regression testing of code-quality refactor pass (App.js role-array extraction, Dashboard.js stable key, Workspace.js useCallback + Star/Dialog imports, AuthContext.js logout, DashboardLayout.js unread poll, marketplace eslint-disable format). All backend + frontend flows verified working end-to-end. No regressions detected.",
+  "backend_issues": { "critical": [], "minor": [] },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/regression_code_quality_test.py",
+    "/app/test_reports/pytest/iter10_regression.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "Workspace initial fetch fires twice (2 calls to /api/workspace/{pid}) on first mount — consistent with React 18 StrictMode double-invoke in dev; benign but if useEffect runs a mutation in the future it would double-fire. Consider a dev-only note.",
+    "Custom tab buttons in Workspace.js do not carry role='tab' on the trigger elements even though there is data-testid=workspace-tabs; adding role='tab' would improve a11y and align with the shadcn Tabs pattern already used elsewhere.",
+    "No /api/workspaces list endpoint — customers must arrive at /workspace/{pid} via ProjectDetail / MyProposals / Notifications links. This is by design but worth documenting for future testing."
+  ],
+  "updated_files": [
+    "/app/backend/tests/regression_code_quality_test.py (new)"
+  ],
+  "success_rate": { "backend": "100% (9/9)", "frontend": "100%" },
+  "test_credentials": "customer@rachivo.com / Demo@123, designer@rachivo.com / Demo@123, contractor@rachivo.com / Demo@123",
+  "seed_data_creation": "None (used pre-existing seeded projects and workspaces).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "iteration_10 is a code-quality refactor regression. Key workspace project id (customer=customer@rachivo.com) with a real Discussion workspace: 8cfbe071-9fec-4ae9-b0e0-eb6ce5e5c15d (status=professional_selected/discussion). Backend regression suite at /app/backend/tests/regression_code_quality_test.py (9 tests, all passing).",
+  "verifications_performed": [
+    "Backend: POST /api/auth/login OK for all 3 demo roles.",
+    "Backend: GET /api/auth/me returns wrapped {user:{...}} for all 3 roles.",
+    "Backend: GET /api/dashboard/summary returns 200 with `summary` dict + `recent_activity` list for customer/designer/contractor. Confirms 'undefined summary' report was a false positive.",
+    "Backend: GET /api/marketplace/projects with & without filter returns 200 for designer.",
+    "Backend: POST /api/auth/logout returns 200.",
+    "Frontend: Login → dashboard redirect works for all 3 roles; localStorage rv_token set.",
+    "Frontend Dashboard.js: Recent Activity renders without React key warnings (no console errors).",
+    "Frontend Routing: /customer/dashboard/projects, /designer/dashboard/discover, /designer/dashboard/portfolio (portfolio-page present), /designer/dashboard/verifications (verifications-page present), /contractor/dashboard/quotations all render — confirms App.js role-array extraction did not break Route protection.",
+    "Frontend Marketplace: /designer/dashboard/discover loads project list (3+ projects), /designer/dashboard/discover/{id} loads detail, Submit Proposal modal opens with pricing/timeline/message fields → useEffect eslint-disable rework did not break initial load.",
+    "Frontend Workspace: /customer/dashboard/workspace/8cfbe071-... loads (data-testid=workspace-page rendered). Tab switching via data-testid tab-overview/tab-messages/tab-files/tab-activity works — Messages click triggers exactly 1 GET /workspace/{pid}/messages, Activity click triggers exactly 1 GET /workspace/{pid}/activity, re-clicking already-selected tab triggers 0 extra calls. No infinite loop over a 5s settle window. Star + Dialog imports resolve (no ReferenceError).",
+    "Frontend Logout: side-logout button click → localStorage.rv_token cleared → navigates to /login. AuthContext logout does not throw.",
+    "Frontend Notifications: badge polling remains active (poll requests observed) with no sidebar breakage; empty catch replaced with console.debug does not surface errors."
+  ],
+  "not_verified": [
+    "30s notification polling cadence not stress-tested over multiple cycles (single poll observed).",
+    "Reviews create flow by customer on completed project (Phase 5) not re-executed — code was untouched by this refactor."
+  ]
+}

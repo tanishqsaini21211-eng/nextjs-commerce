@@ -57,7 +57,10 @@ export function AuthProvider({ children }) {
   const logout = async () => {
     try {
       await api.post("/auth/logout");
-    } catch (_) {}
+    } catch (e) {
+      // Non-blocking: log so we know if server logout fails, but always clear local state
+      console.warn("Server logout failed, clearing local session anyway:", e?.message);
+    }
     localStorage.removeItem("rv_token");
     setUser(false);
   };

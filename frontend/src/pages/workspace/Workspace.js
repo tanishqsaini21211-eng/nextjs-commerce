@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import DashboardLayout from "@/components/DashboardLayout";
 import { useAuth } from "@/context/AuthContext";
@@ -8,8 +8,11 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
   ArrowLeft, Send, UploadCloud, MapPin, IndianRupee, Calendar, FileText, ImageIcon,
-  X, Sparkles, BadgeCheck, Check, MessageSquare, Activity, Folder, Info,
+  X, Sparkles, BadgeCheck, Check, MessageSquare, Activity, Folder, Info, Star,
 } from "lucide-react";
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
+} from "@/components/ui/dialog";
 import { BUDGET_LABEL, scopeLabel } from "@/lib/projectSchema";
 import { toast } from "sonner";
 
@@ -55,7 +58,7 @@ export default function Workspace() {
   const fileInput = useRef(null);
   const chatEndRef = useRef(null);
 
-  const loadWorkspace = async () => {
+  const loadWorkspace = useCallback(async () => {
     try {
       const { data } = await api.get(`/workspace/${id}`);
       setData(data);
@@ -68,24 +71,23 @@ export default function Workspace() {
       toast.error(e.response?.data?.detail || "Workspace unavailable");
       nav(-1);
     }
-  };
-  const loadMessages = async () => {
+  }, [id, nav]);
+  const loadMessages = useCallback(async () => {
     const { data } = await api.get(`/projects/${id}/messages`);
     setMessages(data.messages);
     setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: "smooth" }), 50);
-  };
-  const loadActivity = async () => {
+  }, [id]);
+  const loadActivity = useCallback(async () => {
     const { data } = await api.get(`/projects/${id}/activity`);
     setActivity(data.activity);
-  };
+  }, [id]);
 
-  useEffect(() => { loadWorkspace(); }, [id]);
+  useEffect(() => { loadWorkspace(); }, [loadWorkspace]);
   useEffect(() => {
     if (!data) return;
     if (tab === "messages") loadMessages();
     if (tab === "activity") loadActivity();
-    // eslint-disable-next-line
-  }, [tab, data?.project?.id]);
+  }, [tab, data, loadMessages, loadActivity]);
 
   const sendMessage = async (e) => {
     e.preventDefault();

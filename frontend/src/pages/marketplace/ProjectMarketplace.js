@@ -44,7 +44,8 @@ export default function ProjectMarketplace() {
   const nav = useNavigate();
 
   useEffect(() => { api.get("/services").then(({ data }) => setCatalogue(data.catalogue || {})); }, []);
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, []);
 
   const load = async () => {
     setItems(null);

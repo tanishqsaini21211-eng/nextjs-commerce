@@ -34,7 +34,8 @@ export default function MarketplaceProjectDetail() {
     }
   };
 
-  useEffect(() => { load(); /* eslint-disable-next-line */ }, [id]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [id]);
 
   if (!data) {
     return <DashboardLayout><p className="text-sm text-neutral-500">Loading…</p></DashboardLayout>;
