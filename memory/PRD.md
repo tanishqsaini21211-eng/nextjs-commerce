@@ -52,6 +52,17 @@ Phase 1 (delivered): responsive web app (React + FastAPI + MongoDB) foundation. 
 - ✅ Responsive verified at 375 / 768 / 1024 / 1440 — zero horizontal overflow after tablet-nav fix (lg: breakpoint)
 - ✅ Password reset token single-use; demo passwords restored to Demo@123
 
+## Phase 2 — Customer Project Creation (2026-02)
+- ✅ 37/37 Phase-2 backend tests + Phase-1 regression pass (iteration_4)
+- ✅ 6-step wizard (Scope → Services → Details → Budget → Files → Review) with autosave-on-Next
+- ✅ Project CRUD: POST/GET/PATCH/DELETE `/api/projects`, `/publish`, `/archive`
+- ✅ Inline base64 file uploads via `/api/projects/{id}/files` (5MB/file, 8 files/project)
+- ✅ Owner-only enforcement backend + frontend RBAC
+- ✅ My Projects list + Project Detail with status badges, previews
+- ✅ Customer dashboard summary: total/active/draft project counts (live)
+- ✅ Title guard fix: PATCH with empty title stores null so publish-time guard triggers correctly
+- ✅ Mongo: `projects`, `project_files` collections with proper indexes
+
 ## Prioritized backlog
 
 ### P0 (next up)

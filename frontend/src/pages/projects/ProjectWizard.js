@@ -43,7 +43,7 @@ const emptyState = () => ({
 function toApiPayload(s) {
   const clean = (v) => (v === "" ? null : v);
   return {
-    title: s.title || "Untitled project",
+    title: s.title ? s.title.trim() : null,
     description: clean(s.description),
     scope: {
       category: s.scope.category,

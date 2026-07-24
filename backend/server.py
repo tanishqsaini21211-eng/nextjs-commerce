@@ -596,7 +596,7 @@ async def create_project(body: ProjectCreateOrUpdate, publish: bool = False, use
     doc = {
         "id": pid,
         "customer_id": user["id"],
-        "title": (body.title or "Untitled project").strip(),
+        "title": (body.title.strip() if body.title else None) or "Untitled project",
         "description": body.description,
         "scope": body.scope.model_dump() if body.scope else None,
         "services": body.services or [],
@@ -655,7 +655,8 @@ async def update_project(pid: str, body: ProjectCreateOrUpdate, user: dict = Dep
     if "preferences" in data and isinstance(body.preferences, ProjectPreferences):
         data["preferences"] = body.preferences.model_dump()
     if body.title is not None:
-        data["title"] = (body.title or "Untitled project").strip()
+        stripped = body.title.strip()
+        data["title"] = stripped if stripped else None
     data["updated_at"] = now_iso()
     await db.projects.update_one({"id": pid}, {"$set": data})
     fresh = await db.projects.find_one({"id": pid}, {"_id": 0})
