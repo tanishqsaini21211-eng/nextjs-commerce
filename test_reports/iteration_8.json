@@ -1,0 +1,43 @@
+{
+  "summary": "Phase 5 (Portfolio + Verifications + Reviews + Public Profile) end-to-end testing. Backend: 35/35 pytest passed (regression smoke, portfolio CRUD + media + featured sort, verifications submit/duplicate 409/document upload with no bytes leaked, review 5-star flow on completed project with duplicate 409 + non-customer 403 + non-completed 400, trust computation + rachivo_verified precision + identity_verified only-when-approved, public profile privacy (no email/phone/password_hash), 404 for non-professional user, PATCH /profile experience_level propagates to /pros/{id}, all Mongo Phase-5 indexes present). Frontend: verifications page (/designer/dashboard/verifications), public profile (/pros/{id}) — both anonymous and authed, professionals directory pro-card navigation to /pros/{id}, and mobile 390 overflow checks all PASS. CRITICAL frontend bug: /designer/dashboard/portfolio and /contractor/dashboard/portfolio routes still render the OLD 'Coming Soon' Placeholder — the PortfolioManager component is unreachable due to a route ordering conflict in App.js. Public profile privacy verified (designer email & phone not leaked in DOM).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "App.js routing",
+        "issue": "Route conflict: /designer/dashboard/portfolio and /contractor/dashboard/portfolio are defined TWICE — first as Placeholder ('Coming Soon — Portfolio uploads arrive in a future phase.') at App.js lines 78 & 81, then as PortfolioManager at lines 118 & 119. React Router v6 matches the first definition, so the entire Phase 5 PortfolioManager UI (portfolio-page, portfolio-new, portfolio-form-dialog, portfolio-save, portfolio-upload-{id}, portfolio-file-input) is UNREACHABLE via the sidebar link. Verified with authenticated designer at 1440 desktop and 390 mobile — both show 'COMING SOON — Portfolio' placeholder. Fix: remove the two placeholder tuples (lines 78 and 81) from the placeholder-map array. Same latent issue exists for /designer/dashboard/messages and /contractor/dashboard/messages placeholders (lines 79 & 82) — those don't have Phase-5 replacements yet, so no visible break today, but they should be reviewed.",
+        "selector": "[data-testid=\"portfolio-page\"] (never rendered)",
+        "priority": "CRITICAL"
+      }
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/phase5_portfolio_verify_reviews_test.py",
+    "/app/test_reports/pytest/phase5_results.xml"
+  ],
+  "action_items": [
+    "FIX ROUTE CONFLICT: In /app/frontend/src/App.js, remove the two Placeholder route tuples for /designer/dashboard/portfolio (line 78) and /contractor/dashboard/portfolio (line 81) so that the Phase 5 PortfolioManager routes at lines 118-119 are actually reachable. After the fix, sidebar side-portfolio -> [data-testid='portfolio-page'] should render; new / edit / media upload flows will then be testable via UI."
+  ],
+  "critical_code_review_comments": [
+    "App.js has stale Phase-1 placeholder routes overriding Phase-5 real components — this is a straight regression from the Phase-5 wiring step and must be fixed. Any duplicate <Route path=...> declaration in a v6 <Routes> should be avoided.",
+    "Public /pros/{id} endpoint is intentionally unauthenticated (per problem statement) and correctly omits email, phone, password_hash. Verified via DOM scan on public page — no PII leaks.",
+    "Verification document upload endpoint correctly persists bytes but omits data_url/data_b64 in both POST response and GET /verifications/{id}/documents — verified via automated test. Sensitive docs are not reachable outside the owner.",
+    "_compute_pro_trust precisely enforces: identity_verified only when a verification_type='identity' status='verified' row exists (verified via test that submits pending identity and asserts identity_verified stays false). rachivo_verified only when >=1 completed project — also verified.",
+    "reviews collection has unique index on project_id — DB-level guarantee that a project can be reviewed at most once, complementing the 409 in the endpoint.",
+    "Missing UI regression coverage: /designer/dashboard/messages and /contractor/dashboard/messages currently render the 'Coming Soon' placeholder; when Phase-6 wires messages full-page these placeholders will similarly override.",
+    "PATCH /profile experience_level round-trips to /pros/{id} correctly for designers (test passes); contractor role_profiles was not exercised on this vector — worth a smoke test in the next iteration."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (35/35)", "frontend": "80% (verifications, public profile, directory nav, mobile overflow all pass; portfolio page unreachable due to route conflict)"},
+  "test_credentials": "customer@rachivo.com / Demo@123, designer@rachivo.com / Demo@123, contractor@rachivo.com / Demo@123 (from /app/memory/test_credentials.md). Demo passwords remain Demo@123 (no test mutated them).",
+  "seed_data_creation": "Tests created many TEST_-prefixed portfolio, verification, review, and project rows under the demo customer, demo designer, and freshly-registered test.p5.designer.* / test.p5.contractor.* accounts. No cleanup performed (matches Phase 1-4 pattern). Unique review index means the completed-project test project now permanently has one review by demo customer.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend Phase 5 is fully green: /app/backend/tests/phase5_portfolio_verify_reviews_test.py (35 tests). Frontend blocker: fix the two duplicate route entries in App.js and rerun UI test for portfolio-page + create + media upload. Verifications page + public /pros/{id} + professionals -> /pros/{id} nav + mobile 390 overflow (0px on portfolio/verifications/pros) are already verified. Workspace ws-leave-review + review-dialog + ws-review-badge UI flow was NOT executed via Playwright (would need orchestrating a completed project through the UI); backend end-to-end for this flow is fully covered.",
+  "rca of the issue": "Root cause of portfolio-page inaccessibility: In /app/frontend/src/App.js the placeholder route map (lines 73-93) defines '/designer/dashboard/portfolio' and '/contractor/dashboard/portfolio' as Placeholder components BEFORE the Phase 5 block (lines 117-121) redefines the same paths as PortfolioManager. React Router v6 <Routes> resolves duplicate paths by first-match-wins in order of declaration, so the placeholder always wins and PortfolioManager never mounts. Reproduction: login as designer or contractor, click sidebar 'Portfolio' or navigate to /designer/dashboard/portfolio — see 'COMING SOON — Portfolio uploads arrive in a future phase.' instead of the manager. Mitigation: delete the two offending tuples from the placeholder array at lines 78 and 81 (and consider also deleting the messages placeholders at lines 79 & 82 if Phase-6 messages component is planned)."
+}

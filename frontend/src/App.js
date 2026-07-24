@@ -26,6 +26,9 @@ import MarketplaceProjectDetail from "@/pages/marketplace/MarketplaceProjectDeta
 import MyProposals from "@/pages/marketplace/MyProposals";
 import Workspace from "@/pages/workspace/Workspace";
 import Notifications from "@/pages/notifications/Notifications";
+import PortfolioManager from "@/pages/portfolio/PortfolioManager";
+import Verifications from "@/pages/verifications/Verifications";
+import PublicPro from "@/pages/pros/PublicPro";
 
 function RoleDashboardRoute({ role }) {
   return (
@@ -110,6 +113,13 @@ function App() {
           <Route path="/designer/dashboard/workspace/:id" element={<ProtectedRoute roles={["designer"]}><Workspace /></ProtectedRoute>} />
           <Route path="/contractor/dashboard/workspace/:id" element={<ProtectedRoute roles={["contractor"]}><Workspace /></ProtectedRoute>} />
           <Route path="/notifications" element={<ProtectedRoute><Notifications /></ProtectedRoute>} />
+
+          {/* Phase 5 · Trust: portfolio, verifications, public profile, reviews */}
+          <Route path="/designer/dashboard/portfolio" element={<ProtectedRoute roles={["designer"]}><PortfolioManager /></ProtectedRoute>} />
+          <Route path="/contractor/dashboard/portfolio" element={<ProtectedRoute roles={["contractor"]}><PortfolioManager /></ProtectedRoute>} />
+          <Route path="/designer/dashboard/verifications" element={<ProtectedRoute roles={["designer"]}><Verifications /></ProtectedRoute>} />
+          <Route path="/contractor/dashboard/verifications" element={<ProtectedRoute roles={["contractor"]}><Verifications /></ProtectedRoute>} />
+          <Route path="/pros/:id" element={<PublicPro />} />
 
           <Route
             path="/profile"

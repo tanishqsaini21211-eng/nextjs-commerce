@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import PublicNavbar from "@/components/PublicNavbar";
 import PublicFooter from "@/components/PublicFooter";
 import api from "@/lib/api";
@@ -94,10 +95,11 @@ export default function Professionals() {
         ) : (
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {pros.map((p) => (
-              <div
+              <Link
+                to={`/pros/${p.user_id}`}
                 key={p.user_id}
                 data-testid={`pro-card-${p.user_id}`}
-                className="rounded-lg border border-[#e5e5e0] bg-white p-6 transition-transform duration-200 hover:-translate-y-1"
+                className="block rounded-lg border border-[#e5e5e0] bg-white p-6 transition-transform duration-200 hover:-translate-y-1"
               >
                 <div className="flex items-start justify-between">
                   <div>
@@ -135,7 +137,7 @@ export default function Professionals() {
                   </span>
                   <span>{p.years_experience ? `${p.years_experience} yrs exp` : "Newly listed"}</span>
                 </div>
-              </div>
+              </Link>
             ))}
           </div>
         )}

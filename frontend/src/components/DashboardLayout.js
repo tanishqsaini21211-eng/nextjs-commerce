@@ -3,7 +3,7 @@ import { Link, NavLink, useNavigate, useLocation } from "react-router-dom";
 import {
   LayoutDashboard, FolderKanban, Users, Inbox, MessageSquare,
   Bookmark, Star, UserRound, Settings, LogOut, Menu, X, Compass,
-  ClipboardList, Briefcase, ImageIcon, FileSpreadsheet, Bell,
+  ClipboardList, Briefcase, ImageIcon, FileSpreadsheet, Bell, ShieldCheck,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import api from "@/lib/api";
@@ -50,6 +50,7 @@ function navFor(role) {
       { to: `${base}/proposals`, label: "My Proposals", icon: ICONS.myProposals, testid: "side-my-proposals" },
       { to: `${base}/active`, label: "Active Projects", icon: ICONS.activeProjects, testid: "side-active" },
       { to: `${base}/portfolio`, label: "Portfolio", icon: ICONS.portfolio, testid: "side-portfolio" },
+      { to: `${base}/verifications`, label: "Verifications", icon: ShieldCheck, testid: "side-verifications" },
       { to: `${base}/messages`, label: "Messages", icon: ICONS.messages, testid: "side-messages" },
       ...shared,
     ];
@@ -59,6 +60,7 @@ function navFor(role) {
     { to: `${base}/quotations`, label: "My Quotations", icon: ICONS.quotations, testid: "side-quotations" },
     { to: `${base}/active`, label: "Active Projects", icon: ICONS.activeProjects, testid: "side-active" },
     { to: `${base}/portfolio`, label: "Portfolio", icon: ICONS.portfolio, testid: "side-portfolio" },
+    { to: `${base}/verifications`, label: "Verifications", icon: ShieldCheck, testid: "side-verifications" },
     { to: `${base}/messages`, label: "Messages", icon: ICONS.messages, testid: "side-messages" },
     ...shared,
   ];

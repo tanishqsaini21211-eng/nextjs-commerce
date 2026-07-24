@@ -118,6 +118,7 @@ class DesignerProfileUpdate(BaseModel):
     services: Optional[List[str]] = None
     starting_price: Optional[float] = Field(default=None, ge=0)
     availability_status: Optional[Literal["available", "busy", "unavailable"]] = None
+    experience_level: Optional[Literal["beginner", "intermediate", "experienced", "professional"]] = None
 
 
 class ContractorProfileUpdate(BaseModel):
@@ -133,6 +134,7 @@ class ContractorProfileUpdate(BaseModel):
     specializations: Optional[List[str]] = None
     project_size_range: Optional[str] = None
     availability_status: Optional[Literal["available", "busy", "unavailable"]] = None
+    experience_level: Optional[Literal["beginner", "intermediate", "experienced", "professional"]] = None
 
 
 # ---------- HELPERS ----------
@@ -1563,6 +1565,422 @@ async def mark_all_notifications_read(user: dict = Depends(get_current_user)):
     return {"ok": True}
 
 
+# ---------- PHASE 5 · PORTFOLIO, VERIFICATIONS, REVIEWS, PUBLIC PROFILE ----------
+PORTFOLIO_CATEGORIES_DESIGN = [
+    "Living Room", "Bedroom", "Kitchen", "Bathroom",
+    "Complete Home", "Office", "Commercial Interior",
+]
+PORTFOLIO_CATEGORIES_CONTRACTOR = [
+    "False Ceiling", "Wallpaper", "Flooring", "Modular Kitchen",
+    "Wardrobe", "Wall Panels", "Interior Execution", "Commercial Execution",
+]
+VERIFICATION_TYPES = ("identity", "business", "experience", "rachivo_history")
+VERIFICATION_STATUSES = ("not_verified", "verification_pending", "verified", "rejected")
+EXPERIENCE_LEVELS = ("beginner", "intermediate", "experienced", "professional")
+
+
+class PortfolioCreateOrUpdate(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    title: Optional[str] = Field(default=None, max_length=140)
+    category: Optional[str] = Field(default=None, max_length=80)
+    description: Optional[str] = Field(default=None, max_length=4000)
+    location: Optional[str] = Field(default=None, max_length=120)
+    completion_year: Optional[int] = Field(default=None, ge=1970, le=2100)
+    project_size: Optional[str] = Field(default=None, max_length=120)
+    services_provided: Optional[List[str]] = None
+    is_featured: Optional[bool] = None
+
+
+class VerificationSubmit(BaseModel):
+    verification_type: Literal["identity", "business", "experience"]
+    note: Optional[str] = Field(default=None, max_length=1000)
+
+
+class ReviewSubmit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    project_id: str
+    rating: int = Field(ge=1, le=5)
+    review_text: str = Field(min_length=10, max_length=4000)
+
+
+def _require_pro(user: dict):
+    if user["primary_role"] not in ("designer", "contractor"):
+        raise HTTPException(status_code=403, detail="Only professionals can perform this action.")
+
+
+async def _portfolio_media(portfolio_id: str) -> List[dict]:
+    items = []
+    async for m in db.portfolio_media.find({"portfolio_project_id": portfolio_id}, {"_id": 0}).sort("uploaded_at", 1):
+        entry = {
+            "id": m["id"], "file_name": m["file_name"], "file_type": m.get("file_type"),
+            "file_size": m.get("file_size"), "uploaded_at": m.get("uploaded_at"),
+            "media_type": "image" if (m.get("file_type", "") or "").startswith("image/") else "file",
+        }
+        if entry["media_type"] == "image":
+            entry["data_url"] = f"data:{m['file_type']};base64,{m['data_b64']}"
+        items.append(entry)
+    return items
+
+
+async def _portfolio_view(doc: dict, include_media: bool = True) -> dict:
+    out = {k: v for k, v in doc.items() if k != "_id"}
+    if include_media:
+        out["media"] = await _portfolio_media(doc["id"])
+    return out
+
+
+async def _compute_pro_trust(user_id: str) -> dict:
+    # Aggregated verification flags from professional_verifications
+    identity = await db.professional_verifications.find_one(
+        {"professional_id": user_id, "verification_type": "identity", "status": "verified"}, {"_id": 0, "id": 1})
+    business = await db.professional_verifications.find_one(
+        {"professional_id": user_id, "verification_type": "business", "status": "verified"}, {"_id": 0, "id": 1})
+    any_pending = await db.professional_verifications.find_one(
+        {"professional_id": user_id, "status": "verification_pending"}, {"_id": 0, "id": 1})
+    completed = await db.projects.count_documents(
+        {"selected_professional_id": user_id, "status": "completed"})
+    portfolio_count = await db.portfolio_projects.count_documents({"professional_id": user_id})
+    review_count = await db.reviews.count_documents({"professional_id": user_id})
+    avg_rating = None
+    if review_count > 0:
+        cursor = db.reviews.aggregate([
+            {"$match": {"professional_id": user_id}},
+            {"$group": {"_id": None, "avg": {"$avg": "$rating"}}},
+        ])
+        async for row in cursor:
+            avg_rating = round(row.get("avg", 0), 2)
+    return {
+        "identity_verified": bool(identity),
+        "business_verified": bool(business),
+        "rachivo_verified": completed >= 1,
+        "verification_pending": bool(any_pending),
+        "completed_projects": completed,
+        "portfolio_count": portfolio_count,
+        "review_count": review_count,
+        "average_rating": avg_rating,
+    }
+
+
+@api.get("/pros/{user_id}")
+async def public_professional_profile(user_id: str):
+    u = await db.users.find_one({"id": user_id, "account_status": "ACTIVE"}, {"_id": 0, "password_hash": 0})
+    if not u or u["primary_role"] not in ("designer", "contractor"):
+        raise HTTPException(status_code=404, detail="Professional not found")
+    role = u["primary_role"]
+    prof = await db[f"{role}_profiles"].find_one({"user_id": user_id}, {"_id": 0}) or {}
+    trust = await _compute_pro_trust(user_id)
+    # Only PUBLIC info — omit email/phone.
+    portfolio = []
+    async for p in db.portfolio_projects.find({"professional_id": user_id, "status": {"$ne": "hidden"}}, {"_id": 0}).sort("is_featured", -1):
+        portfolio.append(await _portfolio_view(p, include_media=True))
+    return {
+        "professional": {
+            "user_id": u["id"],
+            "role": role,
+            "full_name": u["full_name"],
+            "profile_photo": u.get("profile_photo"),
+            "business_name": prof.get("business_name"),
+            "bio": prof.get("bio"),
+            "years_experience": prof.get("years_experience"),
+            "experience_level": prof.get("experience_level"),
+            "city": prof.get("city"),
+            "state": prof.get("state"),
+            "service_areas": prof.get("service_areas", []),
+            "services": prof.get("services", []) if role == "designer" else prof.get("specializations", []),
+            "starting_price": prof.get("starting_price") if role == "designer" else None,
+            "availability_status": prof.get("availability_status", "available"),
+        },
+        "trust": trust,
+        "portfolio": portfolio,
+    }
+
+
+@api.get("/pros/{user_id}/reviews")
+async def public_pro_reviews(user_id: str):
+    items = []
+    async for r in db.reviews.find({"professional_id": user_id}, {"_id": 0}).sort("created_at", -1):
+        cust = await db.users.find_one({"id": r["customer_id"]}, {"_id": 0, "full_name": 1})
+        proj = await db.projects.find_one({"id": r["project_id"]}, {"_id": 0, "title": 1, "scope": 1})
+        parts = ((cust or {}).get("full_name", "R")).split()
+        initials = "".join(p[0] for p in parts[:2]).upper() or "R"
+        items.append({
+            **{k: v for k, v in r.items() if k != "_id"},
+            "customer_initials": initials,
+            "customer_first_name": parts[0] if parts else "Customer",
+            "project": proj,
+        })
+    return {"reviews": items, "count": len(items)}
+
+
+# ---------- Portfolio management ----------
+@api.get("/portfolio/mine")
+async def list_my_portfolio(user: dict = Depends(get_current_user)):
+    _require_pro(user)
+    items = []
+    async for p in db.portfolio_projects.find({"professional_id": user["id"]}, {"_id": 0}).sort([("is_featured", -1), ("created_at", -1)]):
+        items.append(await _portfolio_view(p, include_media=True))
+    return {"portfolio": items, "count": len(items)}
+
+
+@api.post("/portfolio")
+async def create_portfolio(body: PortfolioCreateOrUpdate, user: dict = Depends(get_current_user)):
+    _require_pro(user)
+    pid = str(uuid.uuid4())
+    doc = {
+        "id": pid,
+        "professional_id": user["id"],
+        "title": (body.title or "Untitled portfolio project").strip(),
+        "category": body.category,
+        "description": body.description,
+        "location": body.location,
+        "completion_year": body.completion_year,
+        "project_size": body.project_size,
+        "services_provided": body.services_provided or [],
+        "is_featured": bool(body.is_featured),
+        "status": "published",
+        "source": "self_reported",  # explicit trust label per spec
+        "created_at": now_iso(),
+        "updated_at": now_iso(),
+    }
+    await db.portfolio_projects.insert_one(doc)
+    return {"portfolio": await _portfolio_view(doc)}
+
+
+@api.get("/portfolio/{pid}")
+async def get_portfolio(pid: str):
+    p = await db.portfolio_projects.find_one({"id": pid}, {"_id": 0})
+    if not p:
+        raise HTTPException(status_code=404, detail="Portfolio project not found")
+    return {"portfolio": await _portfolio_view(p, include_media=True)}
+
+
+@api.patch("/portfolio/{pid}")
+async def update_portfolio(pid: str, body: PortfolioCreateOrUpdate, user: dict = Depends(get_current_user)):
+    _require_pro(user)
+    p = await db.portfolio_projects.find_one({"id": pid}, {"_id": 0})
+    if not p:
+        raise HTTPException(status_code=404, detail="Portfolio project not found")
+    if p["professional_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="You don't own this portfolio project.")
+    data = body.model_dump(exclude_none=True)
+    if not data:
+        return {"portfolio": await _portfolio_view(p, include_media=True)}
+    if "title" in data:
+        stripped = (data["title"] or "").strip()
+        data["title"] = stripped if stripped else "Untitled portfolio project"
+    data["updated_at"] = now_iso()
+    await db.portfolio_projects.update_one({"id": pid}, {"$set": data})
+    fresh = await db.portfolio_projects.find_one({"id": pid}, {"_id": 0})
+    return {"portfolio": await _portfolio_view(fresh, include_media=True)}
+
+
+@api.delete("/portfolio/{pid}")
+async def delete_portfolio(pid: str, user: dict = Depends(get_current_user)):
+    _require_pro(user)
+    p = await db.portfolio_projects.find_one({"id": pid}, {"_id": 0})
+    if not p:
+        raise HTTPException(status_code=404, detail="Portfolio project not found")
+    if p["professional_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="You don't own this portfolio project.")
+    await db.portfolio_media.delete_many({"portfolio_project_id": pid})
+    await db.portfolio_projects.delete_one({"id": pid})
+    return {"ok": True}
+
+
+@api.post("/portfolio/{pid}/media")
+async def upload_portfolio_media(pid: str, file: UploadFile = File(...), user: dict = Depends(get_current_user)):
+    _require_pro(user)
+    p = await db.portfolio_projects.find_one({"id": pid}, {"_id": 0, "professional_id": 1})
+    if not p:
+        raise HTTPException(status_code=404, detail="Portfolio project not found")
+    if p["professional_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="You don't own this portfolio project.")
+    existing = await db.portfolio_media.count_documents({"portfolio_project_id": pid})
+    if existing >= 12:
+        raise HTTPException(status_code=400, detail="Max 12 media items per portfolio project.")
+    content = await file.read()
+    if len(content) > MAX_FILE_BYTES:
+        raise HTTPException(status_code=400, detail="File too large (max 5MB).")
+    mid = str(uuid.uuid4())
+    doc = {
+        "id": mid,
+        "portfolio_project_id": pid,
+        "professional_id": user["id"],
+        "file_name": file.filename or "media",
+        "file_type": file.content_type or "application/octet-stream",
+        "file_size": len(content),
+        "data_b64": base64.b64encode(content).decode("ascii"),
+        "storage": "inline",
+        "uploaded_at": now_iso(),
+    }
+    await db.portfolio_media.insert_one(doc)
+    item = {
+        "id": mid, "file_name": doc["file_name"], "file_type": doc["file_type"],
+        "file_size": doc["file_size"], "uploaded_at": doc["uploaded_at"],
+        "media_type": "image" if doc["file_type"].startswith("image/") else "file",
+    }
+    if item["media_type"] == "image":
+        item["data_url"] = f"data:{doc['file_type']};base64,{doc['data_b64']}"
+    return item
+
+
+@api.delete("/portfolio/{pid}/media/{mid}")
+async def delete_portfolio_media(pid: str, mid: str, user: dict = Depends(get_current_user)):
+    _require_pro(user)
+    p = await db.portfolio_projects.find_one({"id": pid}, {"_id": 0, "professional_id": 1})
+    if not p or p["professional_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="Not allowed")
+    res = await db.portfolio_media.delete_one({"id": mid, "portfolio_project_id": pid})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Media not found")
+    return {"ok": True}
+
+
+# ---------- Verifications ----------
+@api.get("/verifications/mine")
+async def list_my_verifications(user: dict = Depends(get_current_user)):
+    _require_pro(user)
+    items = []
+    async for v in db.professional_verifications.find({"professional_id": user["id"]}, {"_id": 0}).sort("submitted_at", -1):
+        docs_count = await db.verification_documents.count_documents({"verification_id": v["id"]})
+        items.append({**{k: val for k, val in v.items() if k != "_id"}, "document_count": docs_count})
+    return {"verifications": items, "trust": await _compute_pro_trust(user["id"])}
+
+
+@api.post("/verifications")
+async def submit_verification(body: VerificationSubmit, user: dict = Depends(get_current_user)):
+    _require_pro(user)
+    # Prevent duplicate pending of same type
+    existing = await db.professional_verifications.find_one(
+        {"professional_id": user["id"], "verification_type": body.verification_type,
+         "status": {"$in": ["verification_pending", "verified"]}},
+        {"_id": 0, "id": 1, "status": 1},
+    )
+    if existing:
+        raise HTTPException(status_code=409, detail=f"You already have a {existing['status'].replace('_', ' ')} {body.verification_type} verification.")
+    vid = str(uuid.uuid4())
+    doc = {
+        "id": vid,
+        "professional_id": user["id"],
+        "verification_type": body.verification_type,
+        "status": "verification_pending",
+        "note": body.note,
+        "submitted_at": now_iso(),
+        "reviewed_at": None,
+        "reviewed_by": None,
+    }
+    await db.professional_verifications.insert_one(doc)
+    return {"verification": {k: v for k, v in doc.items() if k != "_id"}}
+
+
+@api.post("/verifications/{vid}/documents")
+async def upload_verification_document(
+    vid: str, document_type: str, file: UploadFile = File(...),
+    user: dict = Depends(get_current_user),
+):
+    _require_pro(user)
+    v = await db.professional_verifications.find_one({"id": vid}, {"_id": 0})
+    if not v:
+        raise HTTPException(status_code=404, detail="Verification not found")
+    if v["professional_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="Not allowed")
+    content = await file.read()
+    if len(content) > MAX_FILE_BYTES:
+        raise HTTPException(status_code=400, detail="File too large (max 5MB).")
+    did = str(uuid.uuid4())
+    doc = {
+        "id": did,
+        "professional_id": user["id"],
+        "verification_id": vid,
+        "document_type": document_type,
+        "file_name": file.filename or "document",
+        "file_type": file.content_type or "application/octet-stream",
+        "file_size": len(content),
+        "data_b64": base64.b64encode(content).decode("ascii"),
+        "storage": "inline",
+        "uploaded_at": now_iso(),
+    }
+    await db.verification_documents.insert_one(doc)
+    # NEVER return data_url or bytes here — sensitive
+    return {
+        "id": did, "document_type": document_type,
+        "file_name": doc["file_name"], "file_size": doc["file_size"],
+        "uploaded_at": doc["uploaded_at"],
+    }
+
+
+@api.get("/verifications/{vid}/documents")
+async def list_verification_documents(vid: str, user: dict = Depends(get_current_user)):
+    _require_pro(user)
+    v = await db.professional_verifications.find_one({"id": vid}, {"_id": 0, "professional_id": 1})
+    if not v or v["professional_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="Not allowed")
+    items = []
+    async for d in db.verification_documents.find({"verification_id": vid}, {"_id": 0, "data_b64": 0}):
+        items.append({k: v for k, v in d.items() if k != "_id"})
+    return {"documents": items, "count": len(items)}
+
+
+# ---------- Reviews ----------
+@api.post("/reviews")
+async def submit_review(body: ReviewSubmit, user: dict = Depends(require_role("customer"))):
+    proj = await db.projects.find_one({"id": body.project_id}, {"_id": 0})
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if proj.get("customer_id") != user["id"]:
+        raise HTTPException(status_code=403, detail="Only the customer of this project can leave a review.")
+    if proj.get("status") != "completed":
+        raise HTTPException(status_code=400, detail="You can only review completed projects.")
+    if not proj.get("selected_professional_id"):
+        raise HTTPException(status_code=400, detail="This project has no selected professional to review.")
+    dup = await db.reviews.find_one(
+        {"project_id": body.project_id, "customer_id": user["id"]},
+        {"_id": 0, "id": 1},
+    )
+    if dup:
+        raise HTTPException(status_code=409, detail="You have already reviewed this project.")
+    rid = str(uuid.uuid4())
+    doc = {
+        "id": rid,
+        "project_id": body.project_id,
+        "customer_id": user["id"],
+        "professional_id": proj["selected_professional_id"],
+        "rating": body.rating,
+        "review_text": body.review_text.strip(),
+        "created_at": now_iso(),
+        "updated_at": now_iso(),
+    }
+    await db.reviews.insert_one(doc)
+    # Update pro's cached average rating on their profile
+    trust = await _compute_pro_trust(proj["selected_professional_id"])
+    coll = f"{(await db.users.find_one({'id': proj['selected_professional_id']}, {'_id': 0, 'primary_role': 1}))['primary_role']}_profiles"
+    await db[coll].update_one(
+        {"user_id": proj["selected_professional_id"]},
+        {"$set": {"rating": trust["average_rating"]}},
+    )
+    await _record_activity(
+        body.project_id, user["id"], "review_left",
+        f"Customer left a {body.rating}-star review.",
+        {"rating": body.rating, "review_id": rid},
+    )
+    await _create_notification(
+        proj["selected_professional_id"], body.project_id, "review_received",
+        f"You received a {body.rating}-star review from the customer.",
+    )
+    return {"review": {k: v for k, v in doc.items() if k != "_id"}}
+
+
+@api.get("/reviews/for-project/{pid}")
+async def review_for_project(pid: str, user: dict = Depends(get_current_user)):
+    proj = await db.projects.find_one({"id": pid}, {"_id": 0, "customer_id": 1, "selected_professional_id": 1})
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if user["id"] not in (proj.get("customer_id"), proj.get("selected_professional_id")):
+        raise HTTPException(status_code=403, detail="Access denied")
+    r = await db.reviews.find_one({"project_id": pid}, {"_id": 0})
+    return {"review": r and {k: v for k, v in r.items() if k != "_id"}}
+
+
 # ---------- APP WIRING ----------
 app.include_router(api)
 
@@ -1599,6 +2017,17 @@ async def ensure_indexes():
     await db.project_activity.create_index([("project_id", 1), ("created_at", -1)])
     await db.notifications.create_index("id", unique=True)
     await db.notifications.create_index([("user_id", 1), ("created_at", -1)])
+    await db.portfolio_projects.create_index("id", unique=True)
+    await db.portfolio_projects.create_index("professional_id")
+    await db.portfolio_media.create_index("id", unique=True)
+    await db.portfolio_media.create_index("portfolio_project_id")
+    await db.professional_verifications.create_index("id", unique=True)
+    await db.professional_verifications.create_index("professional_id")
+    await db.verification_documents.create_index("id", unique=True)
+    await db.verification_documents.create_index("verification_id")
+    await db.reviews.create_index("id", unique=True)
+    await db.reviews.create_index("project_id", unique=True)
+    await db.reviews.create_index("professional_id")
 
 
 async def seed_user(email: str, password: str, full_name: str, phone: str, role: str, extras: Optional[dict] = None):

@@ -50,6 +50,8 @@ export default function Workspace() {
   const [msgText, setMsgText] = useState("");
   const [sending, setSending] = useState(false);
   const [err, setErr] = useState("");
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [existingReview, setExistingReview] = useState(null);
   const fileInput = useRef(null);
   const chatEndRef = useRef(null);
 
@@ -57,6 +59,11 @@ export default function Workspace() {
     try {
       const { data } = await api.get(`/workspace/${id}`);
       setData(data);
+      // Load existing review (if any) for this project
+      try {
+        const r = await api.get(`/reviews/for-project/${id}`);
+        setExistingReview(r.data.review);
+      } catch { setExistingReview(null); }
     } catch (e) {
       toast.error(e.response?.data?.detail || "Workspace unavailable");
       nav(-1);
@@ -151,6 +158,16 @@ export default function Workspace() {
             <p className="mt-1 text-sm text-neutral-500">{scopeLabel(p.scope)}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2" data-testid="workspace-actions">
+            {p.status === "completed" && role === "customer" && !existingReview && (
+              <Button className="bg-[#c65d47] text-white hover:bg-[#a94a37]" onClick={() => setReviewOpen(true)} data-testid="ws-leave-review">
+                <Star className="mr-1 h-3.5 w-3.5" /> Leave a review
+              </Button>
+            )}
+            {existingReview && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800" data-testid="ws-review-badge">
+                <Star className="h-3 w-3 fill-emerald-800" /> Reviewed · {existingReview.rating}/5
+              </span>
+            )}
             {allowed_transitions?.map((s) => (
               <Button
                 key={s}
@@ -389,6 +406,77 @@ export default function Workspace() {
           </div>
         )}
       </div>
+
+      <ReviewDialog
+        open={reviewOpen}
+        onClose={() => setReviewOpen(false)}
+        projectId={id}
+        onSubmitted={async () => {
+          setReviewOpen(false);
+          const r = await api.get(`/reviews/for-project/${id}`);
+          setExistingReview(r.data.review);
+          toast.success("Review submitted");
+        }}
+      />
     </DashboardLayout>
+  );
+}
+
+function ReviewDialog({ open, onClose, projectId, onSubmitted }) {
+  const [rating, setRating] = useState(5);
+  const [text, setText] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [err, setErr] = useState("");
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (text.trim().length < 10) return setErr("Review must be at least 10 characters.");
+    setSubmitting(true); setErr("");
+    try {
+      await api.post("/reviews", { project_id: projectId, rating, review_text: text });
+      onSubmitted();
+    } catch (e) {
+      const msg = formatApiError(e.response?.data?.detail);
+      setErr(msg); toast.error(msg);
+    } finally { setSubmitting(false); }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="sm:max-w-lg" data-testid="review-dialog">
+        <DialogHeader><DialogTitle className="font-display text-2xl font-extrabold">Rate this professional</DialogTitle></DialogHeader>
+        <form onSubmit={submit} className="space-y-4" data-testid="review-form">
+          <div>
+            <p className="text-sm font-semibold">Overall rating</p>
+            <div className="mt-2 flex gap-1">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setRating(n)}
+                  data-testid={`review-star-${n}`}
+                  className="p-1"
+                  aria-label={`Rate ${n} stars`}
+                >
+                  <Star className={`h-8 w-8 ${n <= rating ? "fill-[#c65d47] text-[#c65d47]" : "text-neutral-300"}`} />
+                </button>
+              ))}
+              <span className="ml-2 self-center text-sm text-neutral-500">{rating} / 5</span>
+            </div>
+          </div>
+          <div>
+            <p className="text-sm font-semibold">Written review</p>
+            <Textarea rows={4} value={text} onChange={(e) => setText(e.target.value)} data-testid="review-text" placeholder="Tell future customers about your experience — quality, communication, timeliness." required minLength={10} />
+          </div>
+          {err && <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+            <Button type="submit" disabled={submitting} className="bg-[#c65d47] text-white hover:bg-[#a94a37]" data-testid="review-submit">
+              {submitting ? "Submitting…" : "Submit review"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
