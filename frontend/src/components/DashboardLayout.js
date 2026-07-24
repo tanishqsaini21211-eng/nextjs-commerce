@@ -172,7 +172,7 @@ export default function DashboardLayout({ children }) {
         </aside>
 
         {/* Main */}
-        <main className="min-h-screen flex-1 px-4 py-6 sm:px-6 lg:px-10" key={loc.pathname}>
+        <main className="min-h-screen min-w-0 flex-1 overflow-x-hidden px-4 py-6 sm:px-6 lg:px-10" key={loc.pathname}>
           {children}
         </main>
       </div>
