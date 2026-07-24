@@ -1,0 +1,64 @@
+# RACHIVO — Product Requirements (Living Doc)
+
+## Original problem statement (verbatim summary)
+Rachivo is a technology marketplace that connects Customers, Interior Designers, Contractors and (future) Vendors for interior design, renovation and construction projects of every size — from one wall to a full villa or commercial space. Brand line: "Connect. Create. Transform."
+
+Phase 1 (delivered): responsive web app (React + FastAPI + MongoDB) foundation. No native mobile in this phase.
+
+## Architecture
+- Frontend: React 19 + React Router 7 + Tailwind + shadcn/ui + sonner
+- Backend: FastAPI (all routes under `/api`), Motor (async MongoDB)
+- Auth: JWT (HS256) via Bearer token stored in localStorage (`rv_token`)
+- Fonts: Cabinet Grotesk (display) + Manrope (body), loaded from Fontshare
+- Colors: Tinted Stone bg (#F8F8F6), Terracotta accent (#C65D47), Slate secondary (#1C2A3A)
+- Db: `users`, `customer_profiles`, `designer_profiles`, `contractor_profiles`, `password_reset_tokens` (indexed on email, user_id, token)
+
+## Personas
+1. Customer — needs interior/renovation work
+2. Designer — provides interior design services
+3. Contractor — provides execution/contracting services
+4. Admin — platform admin (structural)
+5. Future: Vendor — material supplier
+
+## Core requirements (Phase 1 acceptance — DONE)
+1. Public landing (hero, pillars, segments, CTA strip, footer)
+2. Register / Login / Logout / Forgot / Reset password
+3. Primary role selection at signup (customer/designer/contractor)
+4. Protected routes with backend authorization
+5. Role-based dashboards at `/customer/dashboard`, `/designer/dashboard`, `/contractor/dashboard`
+6. Role-specific profiles + dynamic completion % (0–100)
+7. Service catalogue (5 categories, 30+ services) driving designer services and contractor specializations
+8. Find Professionals directory with role/city/service filters
+9. Responsive mobile navigation (hamburger drawer + collapsible dashboard sidebar)
+10. Scalable Mongo schema supporting future PROJECTS / PROPOSALS / QUOTATIONS / MESSAGES / REVIEWS / VENDORS
+
+## What's been implemented (2026-02)
+- ✅ Full auth flow (register, login, logout, /auth/me, forgot-password with token, reset-password)
+- ✅ Bcrypt password hashing, JWT 7-day access tokens
+- ✅ Seeded admin + 3 demo users on startup (customer/designer/contractor with realistic profile data)
+- ✅ Backend: `/services`, `/roles`, `/profile` (GET + PATCH), `/professionals` (filterable), `/dashboard/summary`
+- ✅ Public pages: `/`, `/services`, `/professionals`, `/how-it-works`, `/for-professionals`
+- ✅ Auth pages: `/login`, `/register`, `/forgot-password`, `/reset-password`
+- ✅ Role dashboards + Profile page + Settings page + Placeholder for Phase-2 sub-routes
+- ✅ 26/26 backend pytest tests pass, all critical frontend flows verified
+
+## Prioritized backlog
+
+### P0 (next up)
+- Real project creation (Phase 2 kickoff): scope picker (wall/ceiling/room/full home/commercial), service picking, budget, timeline, location, photo/video/reference uploads
+- Object storage for profile photos + project files
+- Email delivery for password reset via Resend (replace mocked reset_token payload)
+
+### P1
+- Portfolio uploads for designers/contractors (currently placeholder)
+- Multi-role support (User can hold both customer + designer roles)
+- Vendor role scaffolding
+
+### P2
+- Admin dashboard for verification workflows
+- Ratings and reviews
+- Messaging / project workspace
+- AI project matching + advanced visualization
+
+## Test credentials
+See `/app/memory/test_credentials.md`.
