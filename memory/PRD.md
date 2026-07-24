@@ -63,6 +63,17 @@ Phase 1 (delivered): responsive web app (React + FastAPI + MongoDB) foundation. 
 - ✅ Title guard fix: PATCH with empty title stores null so publish-time guard triggers correctly
 - ✅ Mongo: `projects`, `project_files` collections with proper indexes
 
+## Phase 3 — Professional Discovery + Proposals (2026-02)
+- ✅ 46/46 Phase-3 backend pytest pass; 100% frontend flows verified (iteration_5)
+- ✅ `GET /api/marketplace/projects` with role-based relevance + filters (city/service/scope/budget/posted/q)
+- ✅ `GET /api/marketplace/projects/{id}` with customer identity redaction
+- ✅ Proposal CRUD (`/api/proposals`), duplicate-blocked, editable while submitted/under_review
+- ✅ Customer actions: shortlist / accept / reject; accept flips project → `active`, sets `selected_proposal_id`
+- ✅ First proposal auto-transitions project `published` → `receiving_proposals`
+- ✅ Live dashboard counts across all 3 roles (proposals_received, submitted_proposals, available/matching_projects, active_projects)
+- ✅ RBAC enforced everywhere (customer can't touch /marketplace, pros can't touch other pros' proposals, etc.)
+- ✅ Mongo indexes: `proposals.id` unique, `(project_id, professional_id)` compound
+
 ## Prioritized backlog
 
 ### P0 (next up)
