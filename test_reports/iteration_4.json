@@ -1,0 +1,79 @@
+{
+  "summary": "Phase 2 (Customer Projects) end-to-end verification. 37/37 new backend tests pass (Phase 1 regression + full projects CRUD, RBAC, publish/archive/delete, file uploads with 5MB & 8-file guards, raw file download, dashboard summary counts, Mongo indexes). Full frontend wizard flow works: 6-step wizard, per-step validation, autosave-on-Next persists draft (URL updates to /:id/edit), file upload with image preview, publish → detail page with 'Published' badge. RBAC frontend enforced (designer & anonymous redirected). Mobile 390 has 0px overflow.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/projects, PATCH /api/projects/{id}", "issue": "Server coerces empty/blank title to 'Untitled project' via `(body.title or 'Untitled project').strip()`, which makes the /publish 'Add a project title' guard effectively unreachable through the public API. The guard only fires if title is cleared directly in Mongo. Consider: either (a) drop the guard, or (b) don't auto-fill 'Untitled project' — keep the title exactly as sent so the publish check does meaningful work. Frontend already enforces non-empty title at Step 3, so functionally harmless."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "verification_results": {
+    "backend_tests": {
+      "file": "/app/backend/tests/phase2_projects_test.py",
+      "total": 37,
+      "passed": 37,
+      "failed": 0,
+      "coverage": [
+        "Phase 1 regression (6 tests): customer/designer/contractor login, /services, /professionals, designer /profile PATCH — all pass",
+        "POST /api/projects — returns draft with correct customer_id, id, scope, services, budget_range",
+        "RBAC on POST: designer→403, contractor→403, anon→401, unknown budget_range 'foo'→422",
+        "GET /api/projects — only caller's projects, sorted desc, file_count present; designer→403",
+        "GET /api/projects/{id} — owner OK; non-owner customer→403; designer→403; anon→401; missing id→404",
+        "PATCH /api/projects/{id} — owner updates title/description/scope/services/city/state/locality/dimensions.unknown/budget_range/preferences.quality (verified via GET); non-owner→403; cancelled→400",
+        "POST /api/projects/{id}/publish — valid draft→200 with status='published' & published_at set; no scope→400; no services→400; no title→400 (via mongo-emptied title)",
+        "POST /api/projects/{id}/archive — status='cancelled'",
+        "DELETE /api/projects/{id} — draft→200 (and GET→404); published→400",
+        "POST /api/projects/{id}/files — PNG upload returns data_url starting with 'data:image/'; 9th upload→400 'Max 8 files'; >5MB→400 'File too large'",
+        "GET /api/projects/{id} — files list includes data_url for images after upload",
+        "DELETE /api/projects/{id}/files/{fid} — owner removes; non-owner→403",
+        "GET /api/projects/{id}/files/{fid}/raw — returns PNG bytes with Content-Type image/png; non-owner→403",
+        "Dashboard summary — after 2 drafts + 1 publish: total_projects=2, active_projects=1, draft_projects=1",
+        "Data isolation — fresh customer sees 0 projects",
+        "Mongo indexes — projects.id unique, projects.customer_id index, project_files.id unique, project_files.project_id index"
+      ]
+    },
+    "frontend_wizard_e2e": {
+      "login_and_cta": "PASS — customer login → /customer/dashboard; clicking 'Create New Project' navigates to /projects/new; [data-testid='project-wizard'] renders; 6 steps [step-0..step-5] visible",
+      "step1_scope": "PASS — default 'single_item' selected; switching to single_room works; Next w/o item_type shows 'Choose an item type.' error; Next w/o room_type shows 'Choose a room type.' error; selecting item_type 'One Wall' advances",
+      "draft_autosave": "PASS — after Step 1 → Step 2 URL updates to /customer/dashboard/projects/{id}/edit (draft persisted on backend)",
+      "step2_services": "PASS — Next w/o service shows 'Select at least one service.'; toggling Painting + Wallpaper via [data-testid='svc-*'] shows '2 selected' counter; Next advances",
+      "step3_details": "PASS — Next w/o title shows 'Project title is required.'; all fields fill; [data-testid='dim-unknown'] toggle hides/reveals dimension fields correctly",
+      "step4_budget": "PASS — [data-testid='budget-25k_50k'] activates; switching to [data-testid='budget-custom'] reveals custom-amount input; 60000 entered; Standard quality & timeline selected; Next patches draft",
+      "step5_files": "PASS — [data-testid='wizard-upload-btn'] + hidden [data-testid='wizard-file-input'] accepts PNG; uploaded file appears in [data-testid='uploaded-files'] with image preview (data_url src)",
+      "step6_review_publish": "PASS — review shows all sections; 'Publish Project' → success toast 'Project published — visible to future professional matching.' → redirects to /customer/dashboard/projects/{id}; detail page shows 'PUBLISHED' badge, title, scope 'Single Item / Small Task · One Wall', Location card (Mumbai, Maharashtra + Bandra West), Budget 'Custom budget (enter amount) · ₹60000', Services chips (Painting, Wallpaper), Description, Preferences (Standard/Standard), References grid with image thumbnail",
+      "my_projects_list": "PASS — /customer/dashboard/projects shows the newly published card + 'Create New Project' button visible",
+      "rbac_frontend": "PASS — designer navigating to /customer/dashboard/projects and /projects/new both redirect to /designer/dashboard; anonymous → /login",
+      "mobile_390": "PASS — 0px horizontal overflow at 390×844; stepper stacks vertically; scope buttons stack; wizard-prev/next/save-draft all visible"
+    }
+  },
+  "test_report_links": [
+    "/app/backend/tests/phase2_projects_test.py",
+    "/app/backend/tests/backend_test.py",
+    "/app/backend/tests/audit_phase1_test.py",
+    "/app/test_reports/pytest/phase2_projects_results.xml"
+  ],
+  "action_items": [
+    "OPTIONAL/MINOR: Reconsider title auto-fill in POST /api/projects and PATCH /api/projects/{id}. Currently `title = (body.title or 'Untitled project').strip()` masks user intent and makes the /publish title guard unreachable through the API. Not a blocker — frontend enforces title at Step 3, and backend guard still exists for legacy/direct-mongo edge cases."
+  ],
+  "critical_code_review_comments": [
+    "server.py is now 857 lines — approaching the 700-line split threshold. Consider splitting projects endpoints, models, and helpers into a separate module (e.g. /app/backend/routers/projects.py) before Phase 3 adds proposals/matching.",
+    "ProjectWizard.js (857 lines equivalent JSX with 6 nested step components in one file) is functional but large. Splitting Step1-6 into their own files under /pages/projects/wizard/ would improve maintainability for Phase 3.",
+    "File upload endpoint POST /api/projects/{id}/files does not validate file MIME type against an allowed list. Any content_type (e.g. text/html, application/x-shellscript) is stored as long as <5MB. Consider whitelisting common image/video/pdf/doc types.",
+    "delete_project_file returns 200 even for non-owner because it does the ownership check via `_get_owned_project` first (403 raised before reaching the file lookup) — correct behaviour, no change needed.",
+    "All interactive elements have proper data-testid attributes. Excellent testability."
+  ],
+  "updated_files": [
+    "/app/backend/tests/phase2_projects_test.py (new — 37 pytest cases)"
+  ],
+  "success_rate": {"backend": "100% (37/37)", "frontend": "100% (11/11 flows)"},
+  "seed_data_creation": "Test users prefixed TEST_p2_* created during tests. Existing demo customer's earlier drafts were wiped in a module-level fixture to keep counts deterministic; demo customer will now have the 2 drafts/1 published created during this run and can be re-seeded if a full reset is desired.",
+  "test_credentials": "As per /app/memory/test_credentials.md — customer@rachivo.com / Demo@123, designer@rachivo.com / Demo@123, contractor@rachivo.com / Demo@123",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Phase 2 backend + frontend fully green. All 37 phase-2 tests + 49 Phase 1 tests continue to pass. Next testing agent picking up Phase 3 (proposals/matching/messaging) should keep phase2_projects_test.py in the regression suite. Note the minor 'Untitled project' auto-fill — main agent may or may not address per product decision.",
+  "rca of the issue": "No blocking issues. Only observation: POST/PATCH auto-fills empty title with 'Untitled project', making the publish-time title guard functionally unreachable via public API. Frontend blocks empty title at Step 3, so end-user impact is nil. Fix would be a one-line change: `title = body.title.strip() if body.title else None`."
+}

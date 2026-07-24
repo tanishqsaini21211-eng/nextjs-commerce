@@ -6,6 +6,7 @@ load_dotenv(ROOT_DIR / ".env")
 
 import os
 import uuid
+import base64
 import logging
 import secrets
 from datetime import datetime, timezone, timedelta
@@ -13,7 +14,8 @@ from typing import List, Optional, Literal
 
 import bcrypt
 import jwt
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, UploadFile, File
+from fastapi.responses import Response
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -475,7 +477,18 @@ async def dashboard_summary(user: dict = Depends(get_current_user)):
         {"kind": "feature_available", "label": "Explore the Rachivo service catalogue", "at": now_iso()},
     ]
     if role == "customer":
-        summary = {"active_projects": 0, "proposals_received": 0, "saved_professionals": 0}
+        # Live counts from projects
+        active_statuses = ["published", "under_review", "matching", "active"]
+        active_projects = await db.projects.count_documents({"customer_id": user["id"], "status": {"$in": active_statuses}})
+        drafts = await db.projects.count_documents({"customer_id": user["id"], "status": "draft"})
+        total_projects = await db.projects.count_documents({"customer_id": user["id"]})
+        summary = {
+            "active_projects": active_projects,
+            "draft_projects": drafts,
+            "total_projects": total_projects,
+            "proposals_received": 0,
+            "saved_professionals": 0,
+        }
     elif role == "designer":
         summary = {"available_projects": 0, "submitted_proposals": 0, "active_projects": 0, "profile_views": 0}
     elif role == "contractor":
@@ -483,6 +496,264 @@ async def dashboard_summary(user: dict = Depends(get_current_user)):
     else:
         summary = {}
     return {"role": role, "summary": summary, "completion": completion, "recent_activity": recent}
+
+
+# ---------- PROJECTS (Phase 2) ----------
+PROJECT_STATUS_VALUES = ("draft", "published", "under_review", "matching", "active", "completed", "cancelled")
+MAX_FILES_PER_PROJECT = 8
+MAX_FILE_BYTES = 5 * 1024 * 1024  # 5 MB
+
+
+class ProjectScope(BaseModel):
+    category: Literal["single_item", "single_room", "multi_room", "complete_property", "custom"]
+    item_type: Optional[str] = None
+    room_type: Optional[str] = None
+    rooms: List[str] = Field(default_factory=list)
+    property_type: Optional[str] = None
+    custom_note: Optional[str] = None
+
+
+class ProjectDimensions(BaseModel):
+    wall_length: Optional[float] = None
+    wall_height: Optional[float] = None
+    ceiling_area: Optional[float] = None
+    room_length: Optional[float] = None
+    room_width: Optional[float] = None
+    estimated_area: Optional[float] = None
+    unit: Literal["ft", "m"] = "ft"
+    unknown: bool = False
+    note: Optional[str] = None
+
+
+class ProjectPreferences(BaseModel):
+    style: Optional[str] = None
+    materials: Optional[str] = None
+    quality: Optional[Literal["basic", "standard", "premium"]] = None
+    timeline_preference: Optional[Literal["urgent", "standard", "flexible"]] = None
+    other: Optional[str] = None
+
+
+class ProjectCreateOrUpdate(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    title: Optional[str] = Field(default=None, max_length=140)
+    description: Optional[str] = Field(default=None, max_length=4000)
+    scope: Optional[ProjectScope] = None
+    services: Optional[List[str]] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
+    locality: Optional[str] = None
+    dimensions: Optional[ProjectDimensions] = None
+    budget_range: Optional[str] = None
+    custom_budget: Optional[float] = Field(default=None, ge=0)
+    preferred_start_date: Optional[str] = None
+    expected_timeline: Optional[str] = None
+    preferences: Optional[ProjectPreferences] = None
+
+
+ALLOWED_BUDGET_RANGES = {
+    "unknown", "under_25k", "25k_50k", "50k_1L", "1L_3L",
+    "3L_5L", "5L_10L", "above_10L", "custom",
+}
+
+
+def project_to_client(doc: dict) -> dict:
+    if not doc:
+        return doc
+    out = {k: v for k, v in doc.items() if k != "_id"}
+    return out
+
+
+async def _get_owned_project(pid: str, user: dict) -> dict:
+    proj = await db.projects.find_one({"id": pid}, {"_id": 0})
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if proj.get("customer_id") != user["id"]:
+        raise HTTPException(status_code=403, detail="You don't have access to this project.")
+    return proj
+
+
+async def _list_project_files(pid: str, include_data_url: bool = True) -> List[dict]:
+    files = []
+    async for f in db.project_files.find({"project_id": pid}, {"_id": 0}):
+        item = {
+            "id": f["id"],
+            "file_name": f["file_name"],
+            "file_type": f.get("file_type"),
+            "file_size": f.get("file_size"),
+            "uploaded_at": f.get("uploaded_at"),
+        }
+        if include_data_url and (f.get("file_type", "") or "").startswith("image/"):
+            item["data_url"] = f"data:{f['file_type']};base64,{f['data_b64']}"
+        files.append(item)
+    return files
+
+
+@api.post("/projects")
+async def create_project(body: ProjectCreateOrUpdate, publish: bool = False, user: dict = Depends(require_role("customer"))):
+    if body.budget_range and body.budget_range not in ALLOWED_BUDGET_RANGES:
+        raise HTTPException(status_code=422, detail="Invalid budget_range")
+    pid = str(uuid.uuid4())
+    doc = {
+        "id": pid,
+        "customer_id": user["id"],
+        "title": (body.title or "Untitled project").strip(),
+        "description": body.description,
+        "scope": body.scope.model_dump() if body.scope else None,
+        "services": body.services or [],
+        "city": body.city,
+        "state": body.state,
+        "locality": body.locality,
+        "dimensions": body.dimensions.model_dump() if body.dimensions else None,
+        "budget_range": body.budget_range,
+        "custom_budget": body.custom_budget,
+        "preferred_start_date": body.preferred_start_date,
+        "expected_timeline": body.expected_timeline,
+        "preferences": body.preferences.model_dump() if body.preferences else None,
+        "status": "published" if publish else "draft",
+        "created_at": now_iso(),
+        "updated_at": now_iso(),
+        "published_at": now_iso() if publish else None,
+    }
+    await db.projects.insert_one(doc)
+    return {"project": project_to_client(doc), "files": []}
+
+
+@api.get("/projects")
+async def list_projects(user: dict = Depends(require_role("customer"))):
+    projects = []
+    async for p in db.projects.find({"customer_id": user["id"]}, {"_id": 0}).sort("created_at", -1):
+        file_count = await db.project_files.count_documents({"project_id": p["id"]})
+        p["file_count"] = file_count
+        projects.append(p)
+    return {"projects": projects, "count": len(projects)}
+
+
+@api.get("/projects/{pid}")
+async def get_project(pid: str, user: dict = Depends(get_current_user)):
+    proj = await db.projects.find_one({"id": pid}, {"_id": 0})
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if proj.get("customer_id") != user["id"]:
+        raise HTTPException(status_code=403, detail="You don't have access to this project.")
+    files = await _list_project_files(pid, include_data_url=True)
+    return {"project": project_to_client(proj), "files": files}
+
+
+@api.patch("/projects/{pid}")
+async def update_project(pid: str, body: ProjectCreateOrUpdate, user: dict = Depends(require_role("customer"))):
+    proj = await _get_owned_project(pid, user)
+    if proj.get("status") not in ("draft", "published", "under_review"):
+        raise HTTPException(status_code=400, detail=f"Project in status '{proj.get('status')}' can't be edited.")
+    if body.budget_range and body.budget_range not in ALLOWED_BUDGET_RANGES:
+        raise HTTPException(status_code=422, detail="Invalid budget_range")
+    data = body.model_dump(exclude_none=True)
+    # nested BaseModels dumped as dicts already
+    if "scope" in data and isinstance(body.scope, ProjectScope):
+        data["scope"] = body.scope.model_dump()
+    if "dimensions" in data and isinstance(body.dimensions, ProjectDimensions):
+        data["dimensions"] = body.dimensions.model_dump()
+    if "preferences" in data and isinstance(body.preferences, ProjectPreferences):
+        data["preferences"] = body.preferences.model_dump()
+    if body.title is not None:
+        data["title"] = (body.title or "Untitled project").strip()
+    data["updated_at"] = now_iso()
+    await db.projects.update_one({"id": pid}, {"$set": data})
+    fresh = await db.projects.find_one({"id": pid}, {"_id": 0})
+    files = await _list_project_files(pid, include_data_url=True)
+    return {"project": project_to_client(fresh), "files": files}
+
+
+@api.post("/projects/{pid}/publish")
+async def publish_project(pid: str, user: dict = Depends(require_role("customer"))):
+    proj = await _get_owned_project(pid, user)
+    if not proj.get("scope"):
+        raise HTTPException(status_code=400, detail="Add a project scope before publishing.")
+    if not proj.get("services"):
+        raise HTTPException(status_code=400, detail="Select at least one service before publishing.")
+    if not proj.get("title"):
+        raise HTTPException(status_code=400, detail="Add a project title before publishing.")
+    await db.projects.update_one(
+        {"id": pid},
+        {"$set": {"status": "published", "published_at": now_iso(), "updated_at": now_iso()}},
+    )
+    fresh = await db.projects.find_one({"id": pid}, {"_id": 0})
+    return {"project": project_to_client(fresh)}
+
+
+@api.post("/projects/{pid}/archive")
+async def archive_project(pid: str, user: dict = Depends(require_role("customer"))):
+    await _get_owned_project(pid, user)
+    await db.projects.update_one({"id": pid}, {"$set": {"status": "cancelled", "updated_at": now_iso()}})
+    fresh = await db.projects.find_one({"id": pid}, {"_id": 0})
+    return {"project": project_to_client(fresh)}
+
+
+@api.delete("/projects/{pid}")
+async def delete_project(pid: str, user: dict = Depends(require_role("customer"))):
+    proj = await _get_owned_project(pid, user)
+    if proj.get("status") != "draft":
+        raise HTTPException(status_code=400, detail="Only draft projects can be deleted.")
+    await db.project_files.delete_many({"project_id": pid})
+    await db.projects.delete_one({"id": pid})
+    return {"ok": True}
+
+
+@api.post("/projects/{pid}/files")
+async def upload_project_file(pid: str, file: UploadFile = File(...), user: dict = Depends(require_role("customer"))):
+    await _get_owned_project(pid, user)
+    existing = await db.project_files.count_documents({"project_id": pid})
+    if existing >= MAX_FILES_PER_PROJECT:
+        raise HTTPException(status_code=400, detail=f"Max {MAX_FILES_PER_PROJECT} files per project.")
+    content = await file.read()
+    if len(content) > MAX_FILE_BYTES:
+        raise HTTPException(status_code=400, detail="File too large (max 5MB).")
+    fid = str(uuid.uuid4())
+    doc = {
+        "id": fid,
+        "project_id": pid,
+        "customer_id": user["id"],
+        "file_name": file.filename or "file",
+        "file_type": file.content_type or "application/octet-stream",
+        "file_size": len(content),
+        "data_b64": base64.b64encode(content).decode("ascii"),
+        "storage": "inline",
+        "uploaded_at": now_iso(),
+    }
+    await db.project_files.insert_one(doc)
+    item = {
+        "id": fid,
+        "file_name": doc["file_name"],
+        "file_type": doc["file_type"],
+        "file_size": doc["file_size"],
+        "uploaded_at": doc["uploaded_at"],
+    }
+    if doc["file_type"].startswith("image/"):
+        item["data_url"] = f"data:{doc['file_type']};base64,{doc['data_b64']}"
+    return item
+
+
+@api.delete("/projects/{pid}/files/{fid}")
+async def delete_project_file(pid: str, fid: str, user: dict = Depends(require_role("customer"))):
+    await _get_owned_project(pid, user)
+    res = await db.project_files.delete_one({"id": fid, "project_id": pid})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="File not found")
+    return {"ok": True}
+
+
+@api.get("/projects/{pid}/files/{fid}/raw")
+async def get_project_file_raw(pid: str, fid: str, user: dict = Depends(get_current_user)):
+    proj = await db.projects.find_one({"id": pid}, {"_id": 0, "customer_id": 1})
+    if not proj or proj.get("customer_id") != user["id"]:
+        raise HTTPException(status_code=403, detail="Access denied")
+    f = await db.project_files.find_one({"id": fid, "project_id": pid}, {"_id": 0})
+    if not f:
+        raise HTTPException(status_code=404, detail="File not found")
+    return Response(
+        content=base64.b64decode(f["data_b64"]),
+        media_type=f.get("file_type") or "application/octet-stream",
+        headers={"Content-Disposition": f'inline; filename="{f["file_name"]}"'},
+    )
 
 
 # ---------- APP WIRING ----------
@@ -505,6 +776,11 @@ async def ensure_indexes():
     await db.designer_profiles.create_index("user_id", unique=True)
     await db.contractor_profiles.create_index("user_id", unique=True)
     await db.password_reset_tokens.create_index("token", unique=True)
+    await db.projects.create_index("id", unique=True)
+    await db.projects.create_index("customer_id")
+    await db.projects.create_index([("customer_id", 1), ("status", 1)])
+    await db.project_files.create_index("id", unique=True)
+    await db.project_files.create_index("project_id")
 
 
 async def seed_user(email: str, password: str, full_name: str, phone: str, role: str, extras: Optional[dict] = None):

@@ -18,6 +18,9 @@ import Dashboard from "@/pages/Dashboard";
 import Profile from "@/pages/Profile";
 import Settings from "@/pages/Settings";
 import Placeholder from "@/pages/Placeholder";
+import MyProjects from "@/pages/projects/MyProjects";
+import ProjectWizard from "@/pages/projects/ProjectWizard";
+import ProjectDetail from "@/pages/projects/ProjectDetail";
 
 function RoleDashboardRoute({ role }) {
   return (
@@ -60,7 +63,6 @@ function App() {
 
           {/* Placeholder sub-routes (Phase 2+) */}
           {[
-            ["/customer/dashboard/projects", "My Projects", "Post interior projects here in Phase 2."],
             ["/customer/dashboard/proposals", "Proposals Received", "Compare and select professional proposals soon."],
             ["/customer/dashboard/messages", "Messages", "Chat with designers and contractors soon."],
             ["/customer/dashboard/saved", "Saved Professionals", "Bookmark designers and contractors soon."],
@@ -86,6 +88,12 @@ function App() {
               }
             />
           ))}
+
+          {/* Phase 2 · Customer projects */}
+          <Route path="/customer/dashboard/projects" element={<ProtectedRoute roles={["customer"]}><MyProjects /></ProtectedRoute>} />
+          <Route path="/customer/dashboard/projects/new" element={<ProtectedRoute roles={["customer"]}><ProjectWizard /></ProtectedRoute>} />
+          <Route path="/customer/dashboard/projects/:id/edit" element={<ProtectedRoute roles={["customer"]}><ProjectWizard /></ProtectedRoute>} />
+          <Route path="/customer/dashboard/projects/:id" element={<ProtectedRoute roles={["customer"]}><ProjectDetail /></ProtectedRoute>} />
 
           <Route
             path="/profile"

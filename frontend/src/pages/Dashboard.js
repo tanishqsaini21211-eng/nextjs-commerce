@@ -9,9 +9,10 @@ import { ArrowRight, PlusCircle, ChevronRight } from "lucide-react";
 
 const SUMMARY_MAP = {
   customer: [
-    { key: "active_projects", label: "Active Projects" },
+    { key: "total_projects", label: "Total Projects" },
+    { key: "active_projects", label: "Published Projects" },
+    { key: "draft_projects", label: "Drafts" },
     { key: "proposals_received", label: "Proposals Received" },
-    { key: "saved_professionals", label: "Saved Professionals" },
   ],
   designer: [
     { key: "available_projects", label: "Available Projects" },
@@ -28,9 +29,9 @@ const SUMMARY_MAP = {
 };
 
 const CTA_MAP = {
-  customer: { label: "Create Your First Project", note: "Coming in Phase 2 — project creation is in build." },
-  designer: { label: "Complete Your Profile", note: "Boost your visibility with a complete Rachivo profile." },
-  contractor: { label: "Complete Your Profile", note: "Boost your visibility with a complete Rachivo profile." },
+  customer: { label: "Create New Project", note: "Post an interior project — from one wall to a full villa.", to: "/customer/dashboard/projects/new" },
+  designer: { label: "Complete Your Profile", note: "Boost your visibility with a complete Rachivo profile.", to: "/profile" },
+  contractor: { label: "Complete Your Profile", note: "Boost your visibility with a complete Rachivo profile.", to: "/profile" },
 };
 
 export default function Dashboard() {
@@ -60,7 +61,7 @@ export default function Dashboard() {
               Here's your Rachivo Phase 1 workspace.
             </p>
           </div>
-          <Link to="/profile" data-testid="dash-primary-cta">
+          <Link to={cta.to || "/profile"} data-testid="dash-primary-cta">
             <Button className="h-11 rounded-md bg-[#c65d47] px-5 text-white hover:bg-[#a94a37]">
               {role === "customer" ? <PlusCircle className="mr-2 h-4 w-4" /> : null}
               {cta.label} <ArrowRight className="ml-2 h-4 w-4" />
