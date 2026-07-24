@@ -30,8 +30,8 @@ const SUMMARY_MAP = {
 
 const CTA_MAP = {
   customer: { label: "Create New Project", note: "Post an interior project — from one wall to a full villa.", to: "/customer/dashboard/projects/new" },
-  designer: { label: "Complete Your Profile", note: "Boost your visibility with a complete Rachivo profile.", to: "/profile" },
-  contractor: { label: "Complete Your Profile", note: "Boost your visibility with a complete Rachivo profile.", to: "/profile" },
+  designer: { label: "Find Projects", note: "Browse customer projects relevant to your design services.", to: "/designer/dashboard/discover" },
+  contractor: { label: "Find Projects", note: "Browse customer projects relevant to your execution services.", to: "/contractor/dashboard/discover" },
 };
 
 export default function Dashboard() {

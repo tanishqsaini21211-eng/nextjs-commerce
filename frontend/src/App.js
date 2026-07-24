@@ -21,6 +21,9 @@ import Placeholder from "@/pages/Placeholder";
 import MyProjects from "@/pages/projects/MyProjects";
 import ProjectWizard from "@/pages/projects/ProjectWizard";
 import ProjectDetail from "@/pages/projects/ProjectDetail";
+import ProjectMarketplace from "@/pages/marketplace/ProjectMarketplace";
+import MarketplaceProjectDetail from "@/pages/marketplace/MarketplaceProjectDetail";
+import MyProposals from "@/pages/marketplace/MyProposals";
 
 function RoleDashboardRoute({ role }) {
   return (
@@ -63,19 +66,14 @@ function App() {
 
           {/* Placeholder sub-routes (Phase 2+) */}
           {[
-            ["/customer/dashboard/proposals", "Proposals Received", "Compare and select professional proposals soon."],
             ["/customer/dashboard/messages", "Messages", "Chat with designers and contractors soon."],
             ["/customer/dashboard/saved", "Saved Professionals", "Bookmark designers and contractors soon."],
             ["/customer/dashboard/reviews", "Reviews", "Leave and read reviews soon."],
-            ["/designer/dashboard/discover", "Discover Projects", "Browse relevant customer projects soon."],
-            ["/designer/dashboard/proposals", "My Proposals", "Submit and track proposals soon."],
             ["/designer/dashboard/active", "Active Projects", "Manage active engagements soon."],
-            ["/designer/dashboard/portfolio", "Portfolio", "Portfolio uploads arrive in Phase 2."],
+            ["/designer/dashboard/portfolio", "Portfolio", "Portfolio uploads arrive in a future phase."],
             ["/designer/dashboard/messages", "Messages", "Chat with customers soon."],
-            ["/contractor/dashboard/discover", "Discover Projects", "Browse matching projects soon."],
-            ["/contractor/dashboard/quotations", "My Quotations", "Submit and track quotations soon."],
             ["/contractor/dashboard/active", "Active Projects", "Manage active work soon."],
-            ["/contractor/dashboard/portfolio", "Portfolio", "Portfolio uploads arrive in Phase 2."],
+            ["/contractor/dashboard/portfolio", "Portfolio", "Portfolio uploads arrive in a future phase."],
             ["/contractor/dashboard/messages", "Messages", "Chat with customers soon."],
           ].map(([path, title, note]) => (
             <Route
@@ -94,6 +92,16 @@ function App() {
           <Route path="/customer/dashboard/projects/new" element={<ProtectedRoute roles={["customer"]}><ProjectWizard /></ProtectedRoute>} />
           <Route path="/customer/dashboard/projects/:id/edit" element={<ProtectedRoute roles={["customer"]}><ProjectWizard /></ProtectedRoute>} />
           <Route path="/customer/dashboard/projects/:id" element={<ProtectedRoute roles={["customer"]}><ProjectDetail /></ProtectedRoute>} />
+          {/* Customer proposals is a redirect to My Projects list — proposals are read inline on the project page */}
+          <Route path="/customer/dashboard/proposals" element={<Navigate to="/customer/dashboard/projects" replace />} />
+
+          {/* Phase 3 · Professional marketplace */}
+          <Route path="/designer/dashboard/discover" element={<ProtectedRoute roles={["designer"]}><ProjectMarketplace /></ProtectedRoute>} />
+          <Route path="/designer/dashboard/discover/:id" element={<ProtectedRoute roles={["designer"]}><MarketplaceProjectDetail /></ProtectedRoute>} />
+          <Route path="/designer/dashboard/proposals" element={<ProtectedRoute roles={["designer"]}><MyProposals /></ProtectedRoute>} />
+          <Route path="/contractor/dashboard/discover" element={<ProtectedRoute roles={["contractor"]}><ProjectMarketplace /></ProtectedRoute>} />
+          <Route path="/contractor/dashboard/discover/:id" element={<ProtectedRoute roles={["contractor"]}><MarketplaceProjectDetail /></ProtectedRoute>} />
+          <Route path="/contractor/dashboard/quotations" element={<ProtectedRoute roles={["contractor"]}><MyProposals /></ProtectedRoute>} />
 
           <Route
             path="/profile"

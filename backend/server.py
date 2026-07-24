@@ -478,21 +478,48 @@ async def dashboard_summary(user: dict = Depends(get_current_user)):
     ]
     if role == "customer":
         # Live counts from projects
-        active_statuses = ["published", "under_review", "matching", "active"]
+        active_statuses = ["published", "receiving_proposals", "matching", "active"]
         active_projects = await db.projects.count_documents({"customer_id": user["id"], "status": {"$in": active_statuses}})
         drafts = await db.projects.count_documents({"customer_id": user["id"], "status": "draft"})
         total_projects = await db.projects.count_documents({"customer_id": user["id"]})
+        proposals_received = await db.proposals.count_documents(
+            {"customer_id": user["id"], "status": {"$ne": "withdrawn"}}
+        )
         summary = {
             "active_projects": active_projects,
             "draft_projects": drafts,
             "total_projects": total_projects,
-            "proposals_received": 0,
+            "proposals_received": proposals_received,
             "saved_professionals": 0,
         }
     elif role == "designer":
-        summary = {"available_projects": 0, "submitted_proposals": 0, "active_projects": 0, "profile_views": 0}
+        role_set = relevant_services_for_role("designer")
+        available = await db.projects.count_documents({
+            "status": {"$in": list(DISCOVERABLE_PROJECT_STATUSES)},
+            "services": {"$in": list(role_set)},
+        })
+        submitted = await db.proposals.count_documents({"professional_id": user["id"]})
+        active_projects = await db.proposals.count_documents({"professional_id": user["id"], "status": "accepted"})
+        summary = {
+            "available_projects": available,
+            "submitted_proposals": submitted,
+            "active_projects": active_projects,
+            "profile_views": 0,
+        }
     elif role == "contractor":
-        summary = {"matching_projects": 0, "submitted_quotations": 0, "active_projects": 0, "profile_views": 0}
+        role_set = relevant_services_for_role("contractor")
+        matching = await db.projects.count_documents({
+            "status": {"$in": list(DISCOVERABLE_PROJECT_STATUSES)},
+            "services": {"$in": list(role_set)},
+        })
+        submitted = await db.proposals.count_documents({"professional_id": user["id"]})
+        active_projects = await db.proposals.count_documents({"professional_id": user["id"], "status": "accepted"})
+        summary = {
+            "matching_projects": matching,
+            "submitted_quotations": submitted,
+            "active_projects": active_projects,
+            "profile_views": 0,
+        }
     else:
         summary = {}
     return {"role": role, "summary": summary, "completion": completion, "recent_activity": recent}
@@ -757,6 +784,378 @@ async def get_project_file_raw(pid: str, fid: str, user: dict = Depends(get_curr
     )
 
 
+# ---------- PHASE 3 · MARKETPLACE + PROPOSALS ----------
+DESIGN_SERVICES_SET = set(SERVICE_CATALOGUE["DESIGN"])
+CONTRACTOR_SERVICES_SET = set(
+    SERVICE_CATALOGUE["CEILING"] + SERVICE_CATALOGUE["WALL"]
+    + SERVICE_CATALOGUE["FLOORING"] + SERVICE_CATALOGUE["EXECUTION"]
+)
+DISCOVERABLE_PROJECT_STATUSES = ("published", "receiving_proposals", "matching")
+PROPOSAL_STATUS_VALUES = ("submitted", "under_review", "shortlisted", "accepted", "rejected", "withdrawn")
+
+
+def relevant_services_for_role(role: str) -> set:
+    if role == "designer":
+        return DESIGN_SERVICES_SET
+    if role == "contractor":
+        return CONTRACTOR_SERVICES_SET
+    return set()
+
+
+def customer_summary(user: Optional[dict], profile: Optional[dict]) -> dict:
+    if not user:
+        return {"name": "Rachivo Customer", "initials": "R", "city": None, "state": None, "member_since": None}
+    name = user.get("full_name") or "Customer"
+    parts = [p for p in name.split() if p]
+    initials = "".join(p[0] for p in parts[:2]).upper() or "R"
+    first_name = parts[0] if parts else "Customer"
+    return {
+        "name": first_name,
+        "initials": initials,
+        "city": (profile or {}).get("city"),
+        "state": (profile or {}).get("state"),
+        "member_since": user.get("created_at"),
+    }
+
+
+class ProposalCreateInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    project_id: str
+    proposed_amount: Optional[float] = Field(default=None, ge=0)
+    proposed_amount_min: Optional[float] = Field(default=None, ge=0)
+    proposed_amount_max: Optional[float] = Field(default=None, ge=0)
+    estimated_timeline: str = Field(min_length=1, max_length=200)
+    message: str = Field(min_length=10, max_length=4000)
+    experience_summary: Optional[str] = Field(default=None, max_length=2000)
+    deliverables: List[str] = Field(default_factory=list)
+    terms: Optional[str] = Field(default=None, max_length=2000)
+
+
+class ProposalUpdateInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    proposed_amount: Optional[float] = Field(default=None, ge=0)
+    proposed_amount_min: Optional[float] = Field(default=None, ge=0)
+    proposed_amount_max: Optional[float] = Field(default=None, ge=0)
+    estimated_timeline: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    message: Optional[str] = Field(default=None, min_length=10, max_length=4000)
+    experience_summary: Optional[str] = Field(default=None, max_length=2000)
+    deliverables: Optional[List[str]] = None
+    terms: Optional[str] = Field(default=None, max_length=2000)
+
+
+def _professional_public(user: dict, prof: dict) -> dict:
+    role = user["primary_role"]
+    return {
+        "user_id": user["id"],
+        "role": role,
+        "full_name": user["full_name"],
+        "profile_photo": user.get("profile_photo"),
+        "business_name": prof.get("business_name"),
+        "city": prof.get("city"),
+        "state": prof.get("state"),
+        "years_experience": prof.get("years_experience"),
+        "services": prof.get("services") if role == "designer" else prof.get("specializations"),
+        "starting_price": prof.get("starting_price") if role == "designer" else None,
+        "verification_status": prof.get("verification_status", "unverified"),
+        "availability_status": prof.get("availability_status", "available"),
+        "rating": prof.get("rating"),
+        "bio": prof.get("bio"),
+    }
+
+
+async def _proposal_professional(user_id: str) -> Optional[dict]:
+    u = await db.users.find_one({"id": user_id}, {"_id": 0})
+    if not u:
+        return None
+    role = u.get("primary_role")
+    if role not in ("designer", "contractor"):
+        return None
+    prof = await db[f"{role}_profiles"].find_one({"user_id": user_id}, {"_id": 0}) or {}
+    return _professional_public(u, prof)
+
+
+def _publicize_project(proj: dict, files: List[dict], proposals_count: int, customer_pub: dict, my_proposal_id: Optional[str], is_relevant: bool) -> dict:
+    return {
+        "id": proj["id"],
+        "title": proj.get("title"),
+        "description": proj.get("description"),
+        "scope": proj.get("scope"),
+        "services": proj.get("services", []),
+        "city": proj.get("city"),
+        "state": proj.get("state"),
+        "locality": proj.get("locality"),
+        "dimensions": proj.get("dimensions"),
+        "budget_range": proj.get("budget_range"),
+        "custom_budget": proj.get("custom_budget"),
+        "preferred_start_date": proj.get("preferred_start_date"),
+        "expected_timeline": proj.get("expected_timeline"),
+        "preferences": proj.get("preferences"),
+        "status": proj.get("status"),
+        "created_at": proj.get("created_at"),
+        "published_at": proj.get("published_at"),
+        "files": files,
+        "proposals_count": proposals_count,
+        "customer": customer_pub,
+        "my_proposal_id": my_proposal_id,
+        "is_relevant": is_relevant,
+    }
+
+
+@api.get("/marketplace/projects")
+async def marketplace_list(
+    only_relevant: bool = False,
+    city: Optional[str] = None,
+    service: Optional[str] = None,
+    scope: Optional[str] = None,
+    budget_range: Optional[str] = None,
+    posted_within_days: Optional[int] = None,
+    q: Optional[str] = None,
+    sort: str = "newest",
+    user: dict = Depends(require_role("designer", "contractor")),
+):
+    role = user["primary_role"]
+    query: dict = {"status": {"$in": list(DISCOVERABLE_PROJECT_STATUSES)}}
+    if city:
+        query["city"] = {"$regex": f"^{city}$", "$options": "i"}
+    if scope:
+        query["scope.category"] = scope
+    if budget_range:
+        query["budget_range"] = budget_range
+    if service:
+        query["services"] = service
+    if q:
+        query["$or"] = [
+            {"title": {"$regex": q, "$options": "i"}},
+            {"description": {"$regex": q, "$options": "i"}},
+        ]
+    if posted_within_days and posted_within_days > 0:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=posted_within_days)).isoformat()
+        query["published_at"] = {"$gte": cutoff}
+
+    role_set = relevant_services_for_role(role)
+    if only_relevant and role_set:
+        query["services"] = {"$in": list(role_set)} if not service else service
+
+    sort_field = "published_at"
+    sort_dir = -1
+    if sort == "oldest":
+        sort_dir = 1
+    cursor = db.projects.find(query, {"_id": 0}).sort(sort_field, sort_dir).limit(120)
+    items = []
+    async for proj in cursor:
+        # customer summary (redacted)
+        cust_user = await db.users.find_one({"id": proj["customer_id"]}, {"_id": 0})
+        cust_profile = await db.customer_profiles.find_one({"user_id": proj["customer_id"]}, {"_id": 0}) or {}
+        proposals_count = await db.proposals.count_documents(
+            {"project_id": proj["id"], "status": {"$ne": "withdrawn"}}
+        )
+        file_count = await db.project_files.count_documents({"project_id": proj["id"]})
+        my_prop = await db.proposals.find_one(
+            {"project_id": proj["id"], "professional_id": user["id"]},
+            {"_id": 0, "id": 1, "status": 1},
+        )
+        proj_svcs = set(proj.get("services") or [])
+        is_relevant = bool(role_set & proj_svcs) if role_set else True
+        items.append({
+            "id": proj["id"],
+            "title": proj.get("title"),
+            "scope": proj.get("scope"),
+            "services": proj.get("services", []),
+            "city": proj.get("city"),
+            "state": proj.get("state"),
+            "locality": proj.get("locality"),
+            "budget_range": proj.get("budget_range"),
+            "custom_budget": proj.get("custom_budget"),
+            "expected_timeline": proj.get("expected_timeline"),
+            "published_at": proj.get("published_at"),
+            "status": proj.get("status"),
+            "proposals_count": proposals_count,
+            "file_count": file_count,
+            "customer": customer_summary(cust_user, cust_profile),
+            "my_proposal": my_prop,
+            "is_relevant": is_relevant,
+        })
+    return {"projects": items, "count": len(items), "role": role}
+
+
+@api.get("/marketplace/projects/{pid}")
+async def marketplace_detail(pid: str, user: dict = Depends(require_role("designer", "contractor"))):
+    proj = await db.projects.find_one({"id": pid}, {"_id": 0})
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if proj.get("status") not in DISCOVERABLE_PROJECT_STATUSES + ("active", "completed"):
+        # allow access to active/completed if this pro submitted a proposal
+        pass
+    if proj.get("status") not in DISCOVERABLE_PROJECT_STATUSES:
+        mine = await db.proposals.find_one({"project_id": pid, "professional_id": user["id"]}, {"_id": 0, "id": 1})
+        if not mine:
+            raise HTTPException(status_code=403, detail="Project not available to browse.")
+    cust_user = await db.users.find_one({"id": proj["customer_id"]}, {"_id": 0})
+    cust_profile = await db.customer_profiles.find_one({"user_id": proj["customer_id"]}, {"_id": 0}) or {}
+    files = await _list_project_files(pid, include_data_url=True)
+    proposals_count = await db.proposals.count_documents({"project_id": pid, "status": {"$ne": "withdrawn"}})
+    my_prop = await db.proposals.find_one({"project_id": pid, "professional_id": user["id"]}, {"_id": 0})
+    role_set = relevant_services_for_role(user["primary_role"])
+    is_relevant = bool(role_set & set(proj.get("services") or []))
+    detail = _publicize_project(
+        proj, files, proposals_count, customer_summary(cust_user, cust_profile),
+        (my_prop or {}).get("id"), is_relevant,
+    )
+    detail["my_proposal"] = my_prop
+    return {"project": detail}
+
+
+# ---------- PROPOSALS ----------
+def _proposal_to_client(doc: dict) -> dict:
+    return {k: v for k, v in doc.items() if k != "_id"}
+
+
+async def _bump_project_status_on_proposal(project_id: str):
+    """Mark project as receiving_proposals once first proposal is present."""
+    proj = await db.projects.find_one({"id": project_id}, {"_id": 0, "status": 1})
+    if proj and proj.get("status") == "published":
+        await db.projects.update_one(
+            {"id": project_id},
+            {"$set": {"status": "receiving_proposals", "updated_at": now_iso()}},
+        )
+
+
+@api.post("/proposals")
+async def create_proposal(body: ProposalCreateInput, user: dict = Depends(require_role("designer", "contractor"))):
+    proj = await db.projects.find_one({"id": body.project_id}, {"_id": 0})
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if proj.get("status") not in DISCOVERABLE_PROJECT_STATUSES:
+        raise HTTPException(status_code=400, detail="This project is not accepting proposals right now.")
+    existing = await db.proposals.find_one({"project_id": body.project_id, "professional_id": user["id"]}, {"_id": 0})
+    if existing and existing.get("status") != "withdrawn":
+        raise HTTPException(status_code=409, detail="You have already submitted a proposal for this project. Edit or withdraw the existing one.")
+    prop_id = str(uuid.uuid4())
+    doc = {
+        "id": prop_id,
+        "project_id": body.project_id,
+        "customer_id": proj["customer_id"],
+        "professional_id": user["id"],
+        "professional_role": user["primary_role"],
+        "proposed_amount": body.proposed_amount,
+        "proposed_amount_min": body.proposed_amount_min,
+        "proposed_amount_max": body.proposed_amount_max,
+        "estimated_timeline": body.estimated_timeline.strip(),
+        "message": body.message.strip(),
+        "experience_summary": body.experience_summary,
+        "deliverables": body.deliverables or [],
+        "terms": body.terms,
+        "status": "submitted",
+        "created_at": now_iso(),
+        "updated_at": now_iso(),
+    }
+    await db.proposals.insert_one(doc)
+    await _bump_project_status_on_proposal(body.project_id)
+    return {"proposal": _proposal_to_client(doc)}
+
+
+@api.get("/proposals/mine")
+async def list_my_proposals(user: dict = Depends(require_role("designer", "contractor"))):
+    items = []
+    async for p in db.proposals.find({"professional_id": user["id"]}, {"_id": 0}).sort("created_at", -1):
+        proj = await db.projects.find_one({"id": p["project_id"]}, {"_id": 0, "title": 1, "scope": 1, "city": 1, "budget_range": 1, "status": 1})
+        p["project"] = proj
+        items.append(_proposal_to_client(p))
+    return {"proposals": items, "count": len(items)}
+
+
+@api.get("/proposals/{pid}")
+async def get_proposal(pid: str, user: dict = Depends(get_current_user)):
+    p = await db.proposals.find_one({"id": pid}, {"_id": 0})
+    if not p:
+        raise HTTPException(status_code=404, detail="Proposal not found")
+    if user["id"] not in (p.get("professional_id"), p.get("customer_id")):
+        raise HTTPException(status_code=403, detail="Access denied")
+    proj = await db.projects.find_one({"id": p["project_id"]}, {"_id": 0})
+    professional = await _proposal_professional(p["professional_id"])
+    return {"proposal": _proposal_to_client(p), "project": proj, "professional": professional}
+
+
+@api.patch("/proposals/{pid}")
+async def update_proposal(pid: str, body: ProposalUpdateInput, user: dict = Depends(require_role("designer", "contractor"))):
+    p = await db.proposals.find_one({"id": pid}, {"_id": 0})
+    if not p:
+        raise HTTPException(status_code=404, detail="Proposal not found")
+    if p["professional_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="You cannot edit this proposal.")
+    if p["status"] not in ("submitted", "under_review"):
+        raise HTTPException(status_code=400, detail=f"Proposal in status '{p['status']}' can't be edited.")
+    data = body.model_dump(exclude_none=True)
+    if data:
+        data["updated_at"] = now_iso()
+        await db.proposals.update_one({"id": pid}, {"$set": data})
+    fresh = await db.proposals.find_one({"id": pid}, {"_id": 0})
+    return {"proposal": _proposal_to_client(fresh)}
+
+
+@api.post("/proposals/{pid}/withdraw")
+async def withdraw_proposal(pid: str, user: dict = Depends(require_role("designer", "contractor"))):
+    p = await db.proposals.find_one({"id": pid}, {"_id": 0})
+    if not p:
+        raise HTTPException(status_code=404, detail="Proposal not found")
+    if p["professional_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="You cannot withdraw this proposal.")
+    if p["status"] in ("accepted", "rejected", "withdrawn"):
+        raise HTTPException(status_code=400, detail=f"Proposal is already {p['status']}.")
+    await db.proposals.update_one({"id": pid}, {"$set": {"status": "withdrawn", "updated_at": now_iso()}})
+    fresh = await db.proposals.find_one({"id": pid}, {"_id": 0})
+    return {"proposal": _proposal_to_client(fresh)}
+
+
+@api.get("/projects/{pid}/proposals")
+async def project_proposals(pid: str, user: dict = Depends(require_role("customer"))):
+    proj = await db.projects.find_one({"id": pid}, {"_id": 0})
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if proj.get("customer_id") != user["id"]:
+        raise HTTPException(status_code=403, detail="You cannot view these proposals.")
+    items = []
+    async for p in db.proposals.find({"project_id": pid}, {"_id": 0}).sort("created_at", -1):
+        professional = await _proposal_professional(p["professional_id"])
+        items.append({**_proposal_to_client(p), "professional": professional})
+    return {"proposals": items, "count": len(items)}
+
+
+async def _customer_proposal_action(pid: str, user: dict, new_status: str) -> dict:
+    p = await db.proposals.find_one({"id": pid}, {"_id": 0})
+    if not p:
+        raise HTTPException(status_code=404, detail="Proposal not found")
+    if p["customer_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail="You cannot act on this proposal.")
+    if p["status"] in ("withdrawn",):
+        raise HTTPException(status_code=400, detail="Proposal has been withdrawn.")
+    if new_status == "accepted" and p["status"] in ("rejected",):
+        raise HTTPException(status_code=400, detail="Proposal is already rejected.")
+    await db.proposals.update_one({"id": pid}, {"$set": {"status": new_status, "updated_at": now_iso()}})
+    if new_status == "accepted":
+        await db.projects.update_one(
+            {"id": p["project_id"]},
+            {"$set": {"status": "active", "selected_proposal_id": pid, "updated_at": now_iso()}},
+        )
+    fresh = await db.proposals.find_one({"id": pid}, {"_id": 0})
+    return _proposal_to_client(fresh)
+
+
+@api.post("/proposals/{pid}/shortlist")
+async def shortlist_proposal(pid: str, user: dict = Depends(require_role("customer"))):
+    return {"proposal": await _customer_proposal_action(pid, user, "shortlisted")}
+
+
+@api.post("/proposals/{pid}/accept")
+async def accept_proposal(pid: str, user: dict = Depends(require_role("customer"))):
+    return {"proposal": await _customer_proposal_action(pid, user, "accepted")}
+
+
+@api.post("/proposals/{pid}/reject")
+async def reject_proposal(pid: str, user: dict = Depends(require_role("customer"))):
+    return {"proposal": await _customer_proposal_action(pid, user, "rejected")}
+
+
 # ---------- APP WIRING ----------
 app.include_router(api)
 
@@ -782,6 +1181,11 @@ async def ensure_indexes():
     await db.projects.create_index([("customer_id", 1), ("status", 1)])
     await db.project_files.create_index("id", unique=True)
     await db.project_files.create_index("project_id")
+    await db.proposals.create_index("id", unique=True)
+    await db.proposals.create_index("project_id")
+    await db.proposals.create_index("professional_id")
+    await db.proposals.create_index("customer_id")
+    await db.proposals.create_index([("project_id", 1), ("professional_id", 1)])
 
 
 async def seed_user(email: str, password: str, full_name: str, phone: str, role: str, extras: Optional[dict] = None):

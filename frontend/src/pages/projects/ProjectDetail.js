@@ -3,13 +3,31 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import DashboardLayout from "@/components/DashboardLayout";
 import api from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, Send, Archive, Pencil, FileText, ImageIcon, MapPin, Calendar, IndianRupee } from "lucide-react";
+import { ArrowLeft, Send, Archive, Pencil, FileText, ImageIcon, MapPin, Calendar, IndianRupee, BadgeCheck, Star, MessageSquare, Check, X, Sparkles } from "lucide-react";
 import { scopeLabel, STATUS_LABEL, STATUS_TONE, BUDGET_LABEL } from "@/lib/projectSchema";
 import { toast } from "sonner";
+
+const PROPOSAL_STATUS_TONE = {
+  submitted: "bg-neutral-100 text-neutral-700 border-neutral-300",
+  under_review: "bg-amber-50 text-amber-800 border-amber-300",
+  shortlisted: "bg-blue-50 text-blue-800 border-blue-300",
+  accepted: "bg-emerald-50 text-emerald-800 border-emerald-300",
+  rejected: "bg-red-50 text-red-800 border-red-300",
+  withdrawn: "bg-neutral-200 text-neutral-600 border-neutral-300",
+};
+
+function formatAmount(p) {
+  if (p.proposed_amount != null) return `₹${p.proposed_amount.toLocaleString("en-IN")}`;
+  if (p.proposed_amount_min != null || p.proposed_amount_max != null) {
+    return `₹${(p.proposed_amount_min ?? 0).toLocaleString("en-IN")} – ₹${(p.proposed_amount_max ?? 0).toLocaleString("en-IN")}`;
+  }
+  return "Price on request";
+}
 
 export default function ProjectDetail() {
   const { id } = useParams();
   const [data, setData] = useState(null);
+  const [proposals, setProposals] = useState(null);
   const nav = useNavigate();
 
   const load = async () => {
@@ -21,7 +39,23 @@ export default function ProjectDetail() {
       nav("/customer/dashboard/projects");
     }
   };
-  useEffect(() => { load(); }, [id]);
+  const loadProposals = async () => {
+    try {
+      const { data } = await api.get(`/projects/${id}/proposals`);
+      setProposals(data.proposals);
+    } catch { setProposals([]); }
+  };
+  useEffect(() => { load(); loadProposals(); }, [id]);
+
+  const action = async (pid, verb) => {
+    try {
+      await api.post(`/proposals/${pid}/${verb}`);
+      toast.success(`Proposal ${verb === "shortlist" ? "shortlisted" : verb + "ed"}`);
+      await Promise.all([load(), loadProposals()]);
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Action failed");
+    }
+  };
 
   if (!data) {
     return <DashboardLayout><p className="text-sm text-neutral-500">Loading…</p></DashboardLayout>;
@@ -153,6 +187,110 @@ export default function ProjectDetail() {
         <div className="mt-6 flex items-center justify-between text-xs text-neutral-500">
           <span>Created {new Date(p.created_at).toLocaleString()}</span>
           {p.published_at && <span>Published {new Date(p.published_at).toLocaleString()}</span>}
+        </div>
+
+        {/* Proposals section */}
+        <div className="mt-8 rounded-lg border border-[#e5e5e0] bg-white p-6" data-testid="detail-proposals-section">
+          <div className="flex items-center justify-between">
+            <p className="font-display text-sm font-bold uppercase tracking-widest">Proposals ({proposals?.length ?? "…"})</p>
+            {p.selected_proposal_id && (
+              <span className="rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-widest text-emerald-800">
+                Professional selected
+              </span>
+            )}
+          </div>
+
+          {proposals === null && <p className="mt-4 text-sm text-neutral-500">Loading proposals…</p>}
+          {proposals && proposals.length === 0 && (
+            <div className="mt-4 rounded-md border border-dashed border-[#e5e5e0] bg-[#f8f8f6] p-6 text-center" data-testid="proposals-empty">
+              <p className="font-display text-base font-bold">No proposals yet.</p>
+              <p className="mt-1 text-xs text-neutral-500">
+                {p.status === "draft"
+                  ? "Publish this project to start receiving proposals from designers and contractors."
+                  : "Rachivo will notify you as soon as a professional applies."}
+              </p>
+            </div>
+          )}
+
+          {proposals && proposals.length > 0 && (
+            <div className="mt-4 space-y-4">
+              {proposals.map((pr) => {
+                const pro = pr.professional || {};
+                const initials = (pro.full_name || "R").split(" ").map((x) => x[0]).slice(0, 2).join("").toUpperCase();
+                return (
+                  <div key={pr.id} className="rounded-lg border border-[#e5e5e0] bg-[#f8f8f6] p-5" data-testid={`proposal-card-${pr.id}`}>
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#1c2a3a] font-display text-sm font-bold text-white">
+                          {pro.profile_photo ? (
+                            <img src={pro.profile_photo} alt="" className="h-full w-full rounded-full object-cover" />
+                          ) : initials}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <p className="font-display text-base font-extrabold">{pro.business_name || pro.full_name}</p>
+                            {pro.verification_status === "verified" && <BadgeCheck className="h-4 w-4 text-[#c65d47]" />}
+                          </div>
+                          <p className="text-xs text-neutral-500">
+                            {pro.full_name}{pro.role ? ` · ${pro.role}` : ""}{pro.years_experience ? ` · ${pro.years_experience} yrs exp` : ""}
+                          </p>
+                          <p className="text-xs text-neutral-500">{[pro.city, pro.state].filter(Boolean).join(", ") || "—"}</p>
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-display text-lg font-extrabold">{formatAmount(pr)}</p>
+                        <p className="text-xs text-neutral-500">{pr.estimated_timeline}</p>
+                        <span className={`mt-2 inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-widest ${PROPOSAL_STATUS_TONE[pr.status] || ""}`}>
+                          {pr.status.replace(/_/g, " ")}
+                        </span>
+                      </div>
+                    </div>
+
+                    <p className="mt-3 whitespace-pre-line text-sm text-neutral-700">{pr.message}</p>
+
+                    {pr.experience_summary && (
+                      <div className="mt-3 rounded-md border border-[#e5e5e0] bg-white p-3 text-xs text-neutral-600">
+                        <p className="mb-1 font-semibold uppercase tracking-widest text-neutral-500">Relevant experience</p>
+                        <p>{pr.experience_summary}</p>
+                      </div>
+                    )}
+                    {(pr.deliverables && pr.deliverables.length > 0) && (
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {pr.deliverables.map((d) => (
+                          <span key={d} className="rounded-full border border-[#e5e5e0] bg-white px-2 py-0.5 text-xs">{d}</span>
+                        ))}
+                      </div>
+                    )}
+                    {pr.terms && (
+                      <p className="mt-3 text-xs text-neutral-500"><span className="font-semibold">Terms:</span> {pr.terms}</p>
+                    )}
+
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#e5e5e0] pt-3 text-xs text-neutral-500">
+                      <span>Submitted {new Date(pr.created_at).toLocaleString()}</span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {pr.status !== "withdrawn" && pr.status !== "rejected" && pr.status !== "accepted" && (
+                          <>
+                            <Button size="sm" variant="outline" onClick={() => action(pr.id, "shortlist")} data-testid={`action-shortlist-${pr.id}`}>
+                              <Star className="mr-1 h-3.5 w-3.5" /> Shortlist
+                            </Button>
+                            <Button size="sm" className="bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => action(pr.id, "accept")} data-testid={`action-accept-${pr.id}`}>
+                              <Check className="mr-1 h-3.5 w-3.5" /> Accept
+                            </Button>
+                            <Button size="sm" variant="ghost" className="text-red-600 hover:bg-red-50" onClick={() => action(pr.id, "reject")} data-testid={`action-reject-${pr.id}`}>
+                              <X className="mr-1 h-3.5 w-3.5" /> Reject
+                            </Button>
+                          </>
+                        )}
+                        <Button size="sm" variant="ghost" disabled title="Messaging arrives in a future phase" data-testid={`action-message-${pr.id}`}>
+                          <MessageSquare className="mr-1 h-3.5 w-3.5" /> Message
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
     </DashboardLayout>
