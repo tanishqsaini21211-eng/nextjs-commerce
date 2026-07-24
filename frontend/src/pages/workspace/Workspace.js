@@ -174,7 +174,7 @@ export default function Workspace() {
 
         {/* Tabs */}
         <div className="mt-6 border-b border-[#e5e5e0]" data-testid="workspace-tabs">
-          <div className="flex gap-1 overflow-x-auto">
+          <div className="-mb-px flex gap-1 overflow-x-auto whitespace-nowrap">
             {TABS.map((t) => {
               const Icon = t.icon;
               const badge = t.key === "messages" ? counts?.unread_messages : null;

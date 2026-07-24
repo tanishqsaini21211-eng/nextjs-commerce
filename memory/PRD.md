@@ -74,6 +74,19 @@ Phase 1 (delivered): responsive web app (React + FastAPI + MongoDB) foundation. 
 - ✅ RBAC enforced everywhere (customer can't touch /marketplace, pros can't touch other pros' proposals, etc.)
 - ✅ Mongo indexes: `proposals.id` unique, `(project_id, professional_id)` compound
 
+## Phase 4 — Workspace + Messaging + Notifications (2026-02)
+- ✅ 37/37 Phase-4 backend pytest + 46/46 Phase-3 regression pass (iteration_6)
+- ✅ Mobile overflow fixed (iteration_7 verified 0px on all pages @390)
+- ✅ Accept flow now sets project → `professional_selected`, `selected_professional_id`, auto-rejects other pending proposals with `auto_rejected=true`
+- ✅ Workspace page for both customer + accepted pro at `/{role}/dashboard/workspace/:id` with Overview / Messages / Files / Activity tabs
+- ✅ First message auto-transitions `professional_selected` → `discussion`; role-based status transition matrix (STATUS_TRANSITIONS)
+- ✅ File uploads by both customer and pro, tagged with `uploaded_by_role`
+- ✅ Notifications system with sidebar badge (30s poll), full `/notifications` page, mark-single + mark-all
+- ✅ Activity feed with proposal_submitted / proposal_accepted / status_changed / file_uploaded events
+- ✅ Mongo indexes: messages(id + project_id+created_at), project_activity(id + project_id+created_at), notifications(id + user_id+created_at)
+- ✅ Privacy: customer email/phone never leaked on /workspace or /messages endpoints
+- ⚠️ server.py now ~1675 lines — recommend splitting into routers before Phase 5
+
 ## Prioritized backlog
 
 ### P0 (next up)
