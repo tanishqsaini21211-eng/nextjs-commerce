@@ -1,0 +1,100 @@
+{
+  "project_name": "RACHIVO",
+  "positioning": "Connect. Create. Transform. - Technology marketplace for interior design and construction",
+  "theme": "light_and_dark_toggle",
+  "typography": {
+    "heading_font": "Cabinet Grotesk",
+    "body_font": "Manrope",
+    "strategy": "High-contrast architectural typography. Headings must use tight letter spacing (tracking-tight). No Inter, Roboto, or Space Grotesk. Use Cabinet Grotesk for architectural authority and Manrope for clean SaaS readability in dashboards."
+  },
+  "colors": {
+    "light": {
+      "background": "#F8F8F6",
+      "surface": "#FFFFFF",
+      "primary_accent": "#C65D47",
+      "secondary_accent": "#1C2A3A",
+      "text_primary": "#111111",
+      "text_secondary": "#595959",
+      "border": "#E5E5E0"
+    },
+    "dark": {
+      "background": "#0C0F12",
+      "surface": "#15191E",
+      "primary_accent": "#D16B55",
+      "secondary_accent": "#2B3C50",
+      "text_primary": "#F4F4F0",
+      "text_secondary": "#A1A1AA",
+      "border": "#27272A"
+    },
+    "rules": "No pure white or pure black. No teal/green for dashboards. Primary accent is a warm architectural terracotta (#C65D47) representing brick/wood/warmth. Secondary is a structural navy representing blueprints/tech. Avoid excessive gradients."
+  },
+  "visual_enhancers": {
+    "shadows": "Ambient diffused shadows for floating elements (shadow-[0_8px_30px_rgb(0,0,0,0.04)]). Dashboards should use 1px solid borders instead of heavy shadows for cleaner data display.",
+    "borders": "1px solid borders using the respective border color for structure. Very subtle to create a Grid Borders / Technical look for dashboards.",
+    "radius": "Subtle roundness, max 8px (rounded-md to rounded-lg). Avoid overly pill-shaped cards; stick to sharp, architectural geometry."
+  },
+  "component_guidelines": {
+    "buttons": "Slightly rounded (rounded-md) or pill-shaped for primary landing CTAs. Interactive hover states must explicitly declare color shifts. NO universal transitions.",
+    "cards": "Clean, flat cards with 1px border. Use progressive disclosure. Hover state lifts slightly (-translate-y-1).",
+    "forms": "Clean left-aligned labels. Use shadcn/ui customized inputs. Profile completion forms should have segmented progress bars.",
+    "navigation": "Sticky header with backdrop blur (Glassmorphism: backdrop-blur-xl bg-white/80 or bg-[#0C0F12]/80). Must have visible links on desktop. CRITICAL: NO transparent background over content.",
+    "dashboards": "Collapsible sidebar, top-left 'north star' metrics, operational layout. Use Shadcn/UI for tables and tabs. Apply High Density Grid (gap-4/6) for cards."
+  },
+  "layouts": {
+    "spacing": "Generous spacing philosophy (Tailwind p-6 to p-12 for containers) on landing. Compact spacing (p-4 to p-6) on dashboards.",
+    "grids": "Bento Grid Protocol. High Density Grid (gap-4 or gap-6) for dashboards. Tetris Grid (gap-8 to gap-12) for the marketing landing page. Grid items must be direct children of grid containers."
+  },
+  "motion": {
+    "hover": "Targeted transitions (transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease).",
+    "page_load": "Staggered entrance for list items, service catalog cards, and dashboard widgets.",
+    "scroll": "Smooth scrolling via Lenis for the public landing page to feel premium."
+  },
+  "accessibility": {
+    "contrast": "Ensure APCA standards or WCAG AA minimum. Text over hero images must use a gradient overlay (bg-gradient-to-r from-black/70 to-transparent).",
+    "testing": "CRITICAL: All interactive and key informational elements MUST include a data-testid attribute in kebab-case."
+  },
+  "image_urls": [
+    {
+      "category": "hero_living_room",
+      "url": "https://images.pexels.com/photos/30386991/pexels-photo-30386991.jpeg",
+      "description": "Stylish modern living room for hero section background."
+    },
+    {
+      "category": "professional_architect",
+      "url": "https://images.pexels.com/photos/7937675/pexels-photo-7937675.jpeg",
+      "description": "Confident female architect with blueprints. Use for Designer Profile."
+    },
+    {
+      "category": "contractor_portrait",
+      "url": "https://images.pexels.com/photos/34670926/pexels-photo-34670926.jpeg",
+      "description": "Smiling construction worker. Use for Contractor Profile."
+    },
+    {
+      "category": "interior_design_bright",
+      "url": "https://images.unsplash.com/photo-1724582586458-a51791349977?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NTN8MHwxfHNlYXJjaHw0fHxtb2Rlcm4lMjBtaW5pbWFsaXN0JTIwaW50ZXJpb3IlMjBkZXNpZ24lMjBsaXZpbmclMjByb29tfGVufDB8fHx8MTc4NDg3NTI4M3ww&ixlib=rb-4.1.0&q=85",
+      "description": "Bright modern minimalist living room. Use for Service Catalogue (Design)."
+    },
+    {
+      "category": "flooring_texture",
+      "url": "https://images.pexels.com/photos/368755/pexels-photo-368755.jpeg",
+      "description": "High-quality light wooden flooring texture. Use for Service Catalogue (Flooring)."
+    }
+  ],
+  "universal_guidelines_for_main_agent": [
+    "You are building for .js files, NOT .tsx. Provide plain React + Tailwind implementations.",
+    "Do not apply universal transition: all. Target specific properties.",
+    "Do not center align the app container (.App { text-align: center; } is FORBIDDEN).",
+    "Never use AI assistant emojis.",
+    "Use 2-3x more spacing than feels comfortable on marketing pages.",
+    "CRITICAL: Add data-testid to all interactive/key elements (buttons, inputs, links, cards).",
+    "Toasts must use 'sonner'.",
+    "Use Phosphor icons (@phosphor-icons/react) or lucide-react.",
+    "No excessive glows or standard SaaS blue gradients. Stick to the Architectural Terracotta and Slate palette.",
+    "Dashboards must use high-density grids. Marketing uses asymmetrical Tetris grids.",
+    "Do not use generic 'Inter', 'Roboto', or 'Space Grotesk' fonts.",
+    "Implement both Light and Dark mode using Tailwind classes (dark: variant).",
+    "Do NOT use completely transparent backgrounds for any Header/Navigation element.",
+    "Profile forms must have a completion progress indicator (e.g., 'Profile 60% Complete').",
+    "Implement role-based distinct views for Customer, Designer, and Contractor dashboards."
+  ]
+}
