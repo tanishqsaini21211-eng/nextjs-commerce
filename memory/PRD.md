@@ -87,6 +87,17 @@ Phase 1 (delivered): responsive web app (React + FastAPI + MongoDB) foundation. 
 - ✅ Privacy: customer email/phone never leaked on /workspace or /messages endpoints
 - ⚠️ server.py now ~1675 lines — recommend splitting into routers before Phase 5
 
+## Phase 5 — Trust: Portfolio, Verifications, Reviews (2026-02)
+- ✅ 35/35 Phase-5 backend pytest + full frontend flows pass (iteration_8), route conflict fixed and revalidated (iteration_9)
+- ✅ Portfolio CRUD for designers/contractors with categories, featured toggle, media (5MB × 12 items per project) — all items explicitly labeled `source='self_reported'`
+- ✅ Verification framework: identity / business / experience types; documents stored inline but NEVER returned as bytes/data_url on any endpoint
+- ✅ Reviews restricted to (customer of a COMPLETED project + selected_professional_id present + unique per project) — verified 409/400/403 all fire
+- ✅ Trust computation: `identity_verified` / `business_verified` / `rachivo_verified` (auto = ≥1 completed Rachivo project) / `verification_pending` / `average_rating` / `review_count` / `portfolio_count` / `completed_projects`
+- ✅ Public `/api/pros/{id}` + `/api/pros/{id}/reviews` — no email/phone/password_hash leaked; customer reviewers shown as first name + initials only
+- ✅ Frontend: PortfolioManager, Verifications page with trust snapshot, Public professional profile with badges + stats + portfolio + reviews, review dialog inside completed-project workspace
+- ✅ Sidebar `Verifications` link added for pros; Professionals directory cards now link to `/pros/:id`
+- ⚠️ `server.py` is now ~2200 lines — router split urgently recommended before Phase 6
+
 ## Prioritized backlog
 
 ### P0 (next up)
