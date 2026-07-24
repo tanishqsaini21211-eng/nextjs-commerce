@@ -34,7 +34,7 @@ export default function PublicNavbar() {
           </span>
         </Link>
 
-        <nav className="hidden items-center gap-1 md:flex">
+        <nav className="hidden items-center gap-1 lg:flex">
           {links.map((l) => (
             <NavLink
               key={l.to}
@@ -52,7 +52,7 @@ export default function PublicNavbar() {
           ))}
         </nav>
 
-        <div className="hidden items-center gap-2 md:flex">
+        <div className="hidden items-center gap-2 lg:flex">
           {user ? (
             <>
               <Button
@@ -92,7 +92,7 @@ export default function PublicNavbar() {
 
         <button
           data-testid="nav-mobile-toggle"
-          className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-[#e5e5e0] md:hidden"
+          className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-[#e5e5e0] lg:hidden"
           onClick={() => setOpen((o) => !o)}
           aria-label="Toggle menu"
         >
@@ -101,7 +101,7 @@ export default function PublicNavbar() {
       </div>
 
       {open && (
-        <div className="border-t border-[#e5e5e0] bg-[#f8f8f6] md:hidden" data-testid="mobile-menu">
+        <div className="border-t border-[#e5e5e0] bg-[#f8f8f6] lg:hidden" data-testid="mobile-menu">
           <div className="mx-auto flex max-w-7xl flex-col gap-1 px-4 py-4">
             {links.map((l) => (
               <NavLink
