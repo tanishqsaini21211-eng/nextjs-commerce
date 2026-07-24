@@ -98,6 +98,20 @@ Phase 1 (delivered): responsive web app (React + FastAPI + MongoDB) foundation. 
 - ✅ Sidebar `Verifications` link added for pros; Professionals directory cards now link to `/pros/:id`
 - ⚠️ `server.py` is now ~2200 lines — router split urgently recommended before Phase 6
 
+## Code Quality Pass (2026-02-24)
+- ✅ Applied targeted code-quality fixes from the code review report (iteration_10 regression passed 9/9 backend + 100% frontend, no regressions):
+  - `Workspace.js`: wrapped `loadWorkspace`/`loadMessages`/`loadActivity` in `useCallback`; fixed missing `Star` + `Dialog/DialogContent/DialogHeader/DialogTitle/DialogFooter` imports that were runtime blockers on the review modal
+  - `App.js`: extracted `PLACEHOLDER_ROUTES` + `CUSTOMER_ROLES`/`DESIGNER_ROLES`/`CONTRACTOR_ROLES` to module scope, wrapped `RoleDashboardRoute` roles in `useMemo` — eliminates re-render churn from unstable prop arrays
+  - `Dashboard.js`: replaced array-index keys in Recent Activity with stable `${r.kind}-${r.at || i}`
+  - `AuthContext.js`: `logout` catch now logs a warning instead of silently swallowing
+  - `DashboardLayout.js`: unread-poll catch now logs a `console.debug` in non-prod (was silent)
+  - Marketplace pages: normalized `// eslint-disable-next-line react-hooks/exhaustive-deps` comment format
+- ❎ Deferred (documented as false positives / out of scope):
+  - "Undefined summary" at `server.py:532` — confirmed defined in all 4 branches (customer/designer/contractor/else); regression suite verifies live 200 responses for all 3 roles
+  - `is` vs `==` — every current usage (`is None`, `is True`, `is False`) is the PEP8/E712-preferred idiom; no changes needed
+  - `localStorage` → httpOnly cookie migration — deferred to a dedicated auth-hardening pass (requires CORS + Set-Cookie config; too invasive for a code-quality pass)
+  - Deep `server.py` router split — flagged for a separate "modularize backend" task once product scope stabilizes
+
 ## Prioritized backlog
 
 ### P0 (next up)
