@@ -75,10 +75,8 @@ function App() {
             ["/customer/dashboard/saved", "Saved Professionals", "Bookmark designers and contractors soon."],
             ["/customer/dashboard/reviews", "Reviews", "Leave and read reviews soon."],
             ["/designer/dashboard/active", "Active Projects", "Manage active engagements soon."],
-            ["/designer/dashboard/portfolio", "Portfolio", "Portfolio uploads arrive in a future phase."],
             ["/designer/dashboard/messages", "Messages", "Chat with customers soon."],
             ["/contractor/dashboard/active", "Active Projects", "Manage active work soon."],
-            ["/contractor/dashboard/portfolio", "Portfolio", "Portfolio uploads arrive in a future phase."],
             ["/contractor/dashboard/messages", "Messages", "Chat with customers soon."],
           ].map(([path, title, note]) => (
             <Route
