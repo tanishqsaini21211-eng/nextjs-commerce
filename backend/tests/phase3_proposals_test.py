@@ -400,8 +400,10 @@ class TestCustomerActions:
         pr = requests.get(f"{API}/projects/{proj_id}", headers=h(tokens["customer"]))
         assert pr.status_code == 200
         proj = pr.json()["project"]
-        assert proj["status"] == "active"
+        # Phase 4 spec change: accept now sets project to 'professional_selected'
+        assert proj["status"] == "professional_selected"
         assert proj.get("selected_proposal_id") == pid
+        assert proj.get("selected_professional_id")
 
     def test_new_pro_cannot_submit_on_active(self, extra_pros, flow_state):
         proj_id = flow_state["project_id"]

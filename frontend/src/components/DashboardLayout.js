@@ -1,11 +1,12 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, NavLink, useNavigate, useLocation } from "react-router-dom";
 import {
   LayoutDashboard, FolderKanban, Users, Inbox, MessageSquare,
   Bookmark, Star, UserRound, Settings, LogOut, Menu, X, Compass,
-  ClipboardList, Briefcase, ImageIcon, FileSpreadsheet,
+  ClipboardList, Briefcase, ImageIcon, FileSpreadsheet, Bell,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
+import api from "@/lib/api";
 
 const ICONS = {
   overview: LayoutDashboard,
@@ -27,6 +28,7 @@ const ICONS = {
 function navFor(role) {
   const base = `/${role}/dashboard`;
   const shared = [
+    { to: `/notifications`, label: "Notifications", icon: Bell, testid: "side-notifications", badge: true },
     { to: `/profile`, label: "Profile", icon: ICONS.profile, testid: "side-profile" },
     { to: `/settings`, label: "Settings", icon: ICONS.settings, testid: "side-settings" },
   ];
@@ -67,8 +69,23 @@ export default function DashboardLayout({ children }) {
   const role = user?.primary_role || "customer";
   const items = navFor(role);
   const [open, setOpen] = useState(false);
+  const [unread, setUnread] = useState(0);
   const nav = useNavigate();
   const loc = useLocation();
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    const fetchUnread = async () => {
+      try {
+        const { data } = await api.get("/notifications", { params: { only_unread: true } });
+        if (!cancelled) setUnread(data.unread_count || 0);
+      } catch (_e) { /* silent */ }
+    };
+    fetchUnread();
+    const t = setInterval(fetchUnread, 30000);
+    return () => { cancelled = true; clearInterval(t); };
+  }, [user, loc.pathname]);
 
   const initials = (user?.full_name || "R")
     .split(" ")
@@ -133,7 +150,10 @@ export default function DashboardLayout({ children }) {
                   className={({ isActive }) => `rv-side-link ${isActive ? "active" : ""}`}
                 >
                   <Icon className="h-4 w-4" />
-                  <span>{it.label}</span>
+                  <span className="flex-1">{it.label}</span>
+                  {it.badge && unread > 0 && (
+                    <span className="rounded-full bg-[#c65d47] px-1.5 py-0.5 text-[10px] font-bold text-white" data-testid="side-notif-badge">{unread}</span>
+                  )}
                 </NavLink>
               );
             })}

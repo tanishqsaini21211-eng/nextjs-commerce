@@ -478,18 +478,23 @@ async def dashboard_summary(user: dict = Depends(get_current_user)):
     ]
     if role == "customer":
         # Live counts from projects
-        active_statuses = ["published", "receiving_proposals", "matching", "active"]
+        active_statuses = list(IN_FLIGHT_PROJECT_STATUSES)
         active_projects = await db.projects.count_documents({"customer_id": user["id"], "status": {"$in": active_statuses}})
         drafts = await db.projects.count_documents({"customer_id": user["id"], "status": "draft"})
         total_projects = await db.projects.count_documents({"customer_id": user["id"]})
         proposals_received = await db.proposals.count_documents(
             {"customer_id": user["id"], "status": {"$ne": "withdrawn"}}
         )
+        active_workspaces = await db.projects.count_documents(
+            {"customer_id": user["id"], "selected_professional_id": {"$ne": None},
+             "status": {"$in": list(WORKSPACE_STATUSES[:5])}},
+        )
         summary = {
             "active_projects": active_projects,
             "draft_projects": drafts,
             "total_projects": total_projects,
             "proposals_received": proposals_received,
+            "active_workspaces": active_workspaces,
             "saved_professionals": 0,
         }
     elif role == "designer":
@@ -1051,6 +1056,16 @@ async def create_proposal(body: ProposalCreateInput, user: dict = Depends(requir
     }
     await db.proposals.insert_one(doc)
     await _bump_project_status_on_proposal(body.project_id)
+    await _record_activity(
+        body.project_id, user["id"], "proposal_submitted",
+        f"{user['primary_role'].capitalize()} submitted a proposal.",
+        {"proposal_id": prop_id, "amount": body.proposed_amount},
+    )
+    # Notify the customer
+    await _create_notification(
+        proj["customer_id"], body.project_id, "proposal_received",
+        f"You received a new proposal for '{proj.get('title')}'.",
+    )
     return {"proposal": _proposal_to_client(doc)}
 
 
@@ -1131,11 +1146,57 @@ async def _customer_proposal_action(pid: str, user: dict, new_status: str) -> di
         raise HTTPException(status_code=400, detail="Proposal has been withdrawn.")
     if new_status == "accepted" and p["status"] in ("rejected",):
         raise HTTPException(status_code=400, detail="Proposal is already rejected.")
+    prev_status = p["status"]
     await db.proposals.update_one({"id": pid}, {"$set": {"status": new_status, "updated_at": now_iso()}})
     if new_status == "accepted":
+        # Set project → professional_selected + selected_professional_id
         await db.projects.update_one(
             {"id": p["project_id"]},
-            {"$set": {"status": "active", "selected_proposal_id": pid, "updated_at": now_iso()}},
+            {"$set": {
+                "status": "professional_selected",
+                "selected_proposal_id": pid,
+                "selected_professional_id": p["professional_id"],
+                "professional_selected_at": now_iso(),
+                "updated_at": now_iso(),
+            }},
+        )
+        # Auto-reject all other pending proposals on this project
+        await db.proposals.update_many(
+            {
+                "project_id": p["project_id"],
+                "id": {"$ne": pid},
+                "status": {"$in": ["submitted", "under_review", "shortlisted"]},
+            },
+            {"$set": {"status": "rejected", "auto_rejected": True, "updated_at": now_iso()}},
+        )
+        # Notify the accepted pro
+        await _create_notification(
+            p["professional_id"], p["project_id"], "proposal_accepted",
+            "Your proposal has been accepted — the project workspace is now open.",
+        )
+        # Notify auto-rejected pros
+        async for other in db.proposals.find(
+            {"project_id": p["project_id"], "id": {"$ne": pid}, "auto_rejected": True},
+            {"_id": 0, "professional_id": 1},
+        ):
+            await _create_notification(
+                other["professional_id"], p["project_id"], "proposal_rejected",
+                "The customer selected another professional. Better luck next time!",
+            )
+        await _record_activity(
+            p["project_id"], user["id"], "proposal_accepted",
+            f"Customer accepted a proposal for ₹{p.get('proposed_amount') or 'quoted amount'}.",
+            {"proposal_id": pid, "professional_id": p["professional_id"]},
+        )
+    elif new_status == "rejected":
+        await _create_notification(
+            p["professional_id"], p["project_id"], "proposal_rejected",
+            "The customer marked your proposal as rejected.",
+        )
+    elif new_status == "shortlisted":
+        await _create_notification(
+            p["professional_id"], p["project_id"], "proposal_shortlisted",
+            "Great news — the customer shortlisted your proposal.",
         )
     fresh = await db.proposals.find_one({"id": pid}, {"_id": 0})
     return _proposal_to_client(fresh)
@@ -1154,6 +1215,352 @@ async def accept_proposal(pid: str, user: dict = Depends(require_role("customer"
 @api.post("/proposals/{pid}/reject")
 async def reject_proposal(pid: str, user: dict = Depends(require_role("customer"))):
     return {"proposal": await _customer_proposal_action(pid, user, "rejected")}
+
+
+# ---------- PHASE 4 · WORKSPACE, MESSAGING, ACTIVITY, NOTIFICATIONS ----------
+IN_FLIGHT_PROJECT_STATUSES = (
+    "published", "receiving_proposals", "professional_selected",
+    "discussion", "in_progress", "awaiting_customer_review", "revision_required",
+)
+WORKSPACE_STATUSES = (
+    "professional_selected", "discussion", "in_progress",
+    "awaiting_customer_review", "revision_required", "completed", "cancelled",
+)
+
+# Role → allowed status transitions
+STATUS_TRANSITIONS = {
+    "customer": {
+        "professional_selected": ["discussion", "cancelled"],
+        "discussion": ["cancelled"],
+        "in_progress": ["cancelled"],
+        "awaiting_customer_review": ["revision_required", "completed", "cancelled"],
+        "revision_required": ["cancelled"],
+    },
+    "designer": {
+        "professional_selected": ["discussion"],
+        "discussion": ["in_progress"],
+        "in_progress": ["awaiting_customer_review"],
+        "revision_required": ["in_progress", "awaiting_customer_review"],
+    },
+    "contractor": {
+        "professional_selected": ["discussion"],
+        "discussion": ["in_progress"],
+        "in_progress": ["awaiting_customer_review"],
+        "revision_required": ["in_progress", "awaiting_customer_review"],
+    },
+}
+STATUS_LABEL_MAP = {
+    "professional_selected": "Professional Selected",
+    "discussion": "Discussion",
+    "in_progress": "In Progress",
+    "awaiting_customer_review": "Awaiting Customer Review",
+    "revision_required": "Revision Required",
+    "completed": "Completed",
+    "cancelled": "Cancelled",
+}
+
+
+class MessageInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=4000)
+    attachment_ids: List[str] = Field(default_factory=list)
+
+
+class StatusChangeInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Literal[
+        "professional_selected", "discussion", "in_progress",
+        "awaiting_customer_review", "revision_required", "completed", "cancelled",
+    ]
+    note: Optional[str] = Field(default=None, max_length=2000)
+
+
+async def _record_activity(project_id: str, user_id: Optional[str], kind: str, description: str, meta: Optional[dict] = None):
+    doc = {
+        "id": str(uuid.uuid4()),
+        "project_id": project_id,
+        "user_id": user_id,
+        "kind": kind,
+        "description": description,
+        "meta": meta or {},
+        "created_at": now_iso(),
+    }
+    await db.project_activity.insert_one(doc)
+
+
+async def _create_notification(user_id: str, project_id: Optional[str], kind: str, message: str):
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user_id,
+        "project_id": project_id,
+        "kind": kind,
+        "message": message,
+        "read_at": None,
+        "created_at": now_iso(),
+    }
+    await db.notifications.insert_one(doc)
+
+
+async def _get_workspace_project(pid: str, user: dict) -> dict:
+    proj = await db.projects.find_one({"id": pid}, {"_id": 0})
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if user["id"] not in (proj.get("customer_id"), proj.get("selected_professional_id")):
+        raise HTTPException(status_code=403, detail="You don't have access to this project workspace.")
+    if not proj.get("selected_professional_id"):
+        raise HTTPException(status_code=400, detail="Workspace opens after a professional is selected.")
+    return proj
+
+
+@api.get("/workspace/{pid}")
+async def get_workspace(pid: str, user: dict = Depends(get_current_user)):
+    proj = await _get_workspace_project(pid, user)
+    caller_role = "customer" if user["id"] == proj["customer_id"] else user["primary_role"]
+    # Selected professional public info
+    professional = await _proposal_professional(proj["selected_professional_id"])
+    # Accepted proposal
+    accepted = await db.proposals.find_one(
+        {"project_id": pid, "professional_id": proj["selected_professional_id"], "status": "accepted"},
+        {"_id": 0},
+    )
+    # Customer public info (name only — email stays private)
+    cust_user = await db.users.find_one({"id": proj["customer_id"]}, {"_id": 0})
+    cust_profile = await db.customer_profiles.find_one({"user_id": proj["customer_id"]}, {"_id": 0}) or {}
+    customer_public = {
+        "user_id": proj["customer_id"],
+        "full_name": (cust_user or {}).get("full_name"),
+        "profile_photo": (cust_user or {}).get("profile_photo"),
+        "city": cust_profile.get("city"),
+        "state": cust_profile.get("state"),
+    }
+    files = await _list_workspace_files(pid)
+    unread = await db.messages.count_documents({"project_id": pid, "sender_id": {"$ne": user["id"]}, "read_by": {"$ne": user["id"]}})
+    counts = {
+        "messages": await db.messages.count_documents({"project_id": pid}),
+        "unread_messages": unread,
+        "files": len(files),
+        "activity": await db.project_activity.count_documents({"project_id": pid}),
+    }
+    return {
+        "role": caller_role,
+        "project": {k: v for k, v in proj.items() if k != "_id"},
+        "professional": professional,
+        "customer": customer_public,
+        "accepted_proposal": accepted and _proposal_to_client(accepted),
+        "counts": counts,
+        "files": files,
+        "allowed_transitions": STATUS_TRANSITIONS.get(caller_role, {}).get(proj.get("status"), []),
+    }
+
+
+async def _list_workspace_files(pid: str) -> List[dict]:
+    files = []
+    async for f in db.project_files.find({"project_id": pid}, {"_id": 0}).sort("uploaded_at", -1):
+        item = {
+            "id": f["id"],
+            "file_name": f["file_name"],
+            "file_type": f.get("file_type"),
+            "file_size": f.get("file_size"),
+            "uploaded_at": f.get("uploaded_at"),
+            "uploaded_by": f.get("uploaded_by") or f.get("customer_id"),
+            "uploaded_by_role": f.get("uploaded_by_role") or "customer",
+        }
+        if (f.get("file_type", "") or "").startswith("image/"):
+            item["data_url"] = f"data:{f['file_type']};base64,{f['data_b64']}"
+        files.append(item)
+    return files
+
+
+@api.get("/projects/{pid}/messages")
+async def list_messages(pid: str, user: dict = Depends(get_current_user)):
+    proj = await _get_workspace_project(pid, user)
+    items = []
+    async for m in db.messages.find({"project_id": pid}, {"_id": 0}).sort("created_at", 1):
+        items.append({k: v for k, v in m.items() if k != "_id"})
+    # Mark all as read for this user
+    await db.messages.update_many(
+        {"project_id": pid, "sender_id": {"$ne": user["id"]}, "read_by": {"$ne": user["id"]}},
+        {"$addToSet": {"read_by": user["id"]}},
+    )
+    return {"messages": items, "count": len(items)}
+
+
+@api.post("/projects/{pid}/messages")
+async def send_message(pid: str, body: MessageInput, user: dict = Depends(get_current_user)):
+    proj = await _get_workspace_project(pid, user)
+    caller_role = "customer" if user["id"] == proj["customer_id"] else user["primary_role"]
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Message cannot be empty.")
+    mid = str(uuid.uuid4())
+    doc = {
+        "id": mid,
+        "project_id": pid,
+        "sender_id": user["id"],
+        "sender_role": caller_role,
+        "text": text,
+        "attachment_ids": body.attachment_ids or [],
+        "read_by": [user["id"]],
+        "created_at": now_iso(),
+    }
+    await db.messages.insert_one(doc)
+    # Auto-bump status professional_selected → discussion on first message
+    if proj.get("status") == "professional_selected":
+        await db.projects.update_one(
+            {"id": pid},
+            {"$set": {"status": "discussion", "updated_at": now_iso()}},
+        )
+        await _record_activity(pid, user["id"], "status_changed",
+                               "Discussion started.", {"from": "professional_selected", "to": "discussion"})
+    # Notify the other participant
+    other_id = proj["selected_professional_id"] if user["id"] == proj["customer_id"] else proj["customer_id"]
+    await _create_notification(other_id, pid, "new_message", f"New message: {text[:80]}")
+    return {"message": {k: v for k, v in doc.items() if k != "_id"}}
+
+
+@api.get("/projects/{pid}/activity")
+async def get_project_activity(pid: str, user: dict = Depends(get_current_user)):
+    proj = await db.projects.find_one({"id": pid}, {"_id": 0})
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if user["id"] not in (proj.get("customer_id"), proj.get("selected_professional_id")):
+        raise HTTPException(status_code=403, detail="Access denied")
+    items = []
+    async for a in db.project_activity.find({"project_id": pid}, {"_id": 0}).sort("created_at", -1).limit(200):
+        items.append({k: v for k, v in a.items() if k != "_id"})
+    return {"activity": items, "count": len(items)}
+
+
+@api.post("/projects/{pid}/status")
+async def change_status(pid: str, body: StatusChangeInput, user: dict = Depends(get_current_user)):
+    proj = await _get_workspace_project(pid, user)
+    caller_role = "customer" if user["id"] == proj["customer_id"] else user["primary_role"]
+    current = proj.get("status")
+    allowed = STATUS_TRANSITIONS.get(caller_role, {}).get(current, [])
+    if body.status not in allowed:
+        raise HTTPException(status_code=400, detail=f"You can't move a '{current}' project to '{body.status}'.")
+    updates = {"status": body.status, "updated_at": now_iso()}
+    if body.status == "completed":
+        updates["completed_at"] = now_iso()
+    await db.projects.update_one({"id": pid}, {"$set": updates})
+    await _record_activity(
+        pid, user["id"], "status_changed",
+        f"Status: {STATUS_LABEL_MAP.get(current, current)} → {STATUS_LABEL_MAP.get(body.status, body.status)}",
+        {"from": current, "to": body.status, "note": body.note},
+    )
+    # Notify the other participant
+    other_id = proj["selected_professional_id"] if user["id"] == proj["customer_id"] else proj["customer_id"]
+    kind_map = {
+        "revision_required": "revision_requested",
+        "completed": "project_completed",
+        "awaiting_customer_review": "review_requested",
+        "in_progress": "work_started",
+        "cancelled": "project_cancelled",
+        "discussion": "discussion_started",
+    }
+    await _create_notification(
+        other_id, pid, kind_map.get(body.status, "status_changed"),
+        f"Project '{proj.get('title')}' is now: {STATUS_LABEL_MAP.get(body.status, body.status)}",
+    )
+    fresh = await db.projects.find_one({"id": pid}, {"_id": 0})
+    return {"project": {k: v for k, v in fresh.items() if k != "_id"}}
+
+
+# ---------- Workspace file access ----------
+@api.get("/projects/{pid}/files")
+async def list_project_files(pid: str, user: dict = Depends(get_current_user)):
+    proj = await db.projects.find_one({"id": pid}, {"_id": 0, "customer_id": 1, "selected_professional_id": 1})
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if user["id"] not in (proj.get("customer_id"), proj.get("selected_professional_id")):
+        raise HTTPException(status_code=403, detail="Access denied")
+    files = await _list_workspace_files(pid)
+    return {"files": files, "count": len(files)}
+
+
+# Replace previous single-role file upload with a workspace-aware version
+@api.post("/projects/{pid}/files/upload")
+async def upload_workspace_file(pid: str, file: UploadFile = File(...), user: dict = Depends(get_current_user)):
+    proj = await db.projects.find_one({"id": pid}, {"_id": 0})
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if user["id"] not in (proj.get("customer_id"), proj.get("selected_professional_id")):
+        raise HTTPException(status_code=403, detail="You can't upload files to this project.")
+    existing = await db.project_files.count_documents({"project_id": pid})
+    if existing >= MAX_FILES_PER_PROJECT * 4:  # allow more once workspace opens
+        raise HTTPException(status_code=400, detail="Too many files on this project.")
+    content = await file.read()
+    if len(content) > MAX_FILE_BYTES:
+        raise HTTPException(status_code=400, detail="File too large (max 5MB).")
+    fid = str(uuid.uuid4())
+    caller_role = "customer" if user["id"] == proj["customer_id"] else user["primary_role"]
+    doc = {
+        "id": fid,
+        "project_id": pid,
+        "customer_id": proj["customer_id"],
+        "uploaded_by": user["id"],
+        "uploaded_by_role": caller_role,
+        "file_name": file.filename or "file",
+        "file_type": file.content_type or "application/octet-stream",
+        "file_size": len(content),
+        "data_b64": base64.b64encode(content).decode("ascii"),
+        "storage": "inline",
+        "uploaded_at": now_iso(),
+    }
+    await db.project_files.insert_one(doc)
+    await _record_activity(pid, user["id"], "file_uploaded",
+                           f"{caller_role.capitalize()} uploaded '{doc['file_name']}'",
+                           {"file_id": fid, "file_name": doc["file_name"]})
+    # Notify other participant if workspace open
+    if proj.get("selected_professional_id"):
+        other = proj["selected_professional_id"] if user["id"] == proj["customer_id"] else proj["customer_id"]
+        await _create_notification(other, pid, "file_uploaded",
+                                   f"New file uploaded: {doc['file_name']}")
+    item = {
+        "id": fid,
+        "file_name": doc["file_name"],
+        "file_type": doc["file_type"],
+        "file_size": doc["file_size"],
+        "uploaded_at": doc["uploaded_at"],
+        "uploaded_by": user["id"],
+        "uploaded_by_role": caller_role,
+    }
+    if doc["file_type"].startswith("image/"):
+        item["data_url"] = f"data:{doc['file_type']};base64,{doc['data_b64']}"
+    return item
+
+
+# ---------- Notifications ----------
+@api.get("/notifications")
+async def list_notifications(only_unread: bool = False, user: dict = Depends(get_current_user)):
+    query: dict = {"user_id": user["id"]}
+    if only_unread:
+        query["read_at"] = None
+    items = []
+    async for n in db.notifications.find(query, {"_id": 0}).sort("created_at", -1).limit(100):
+        items.append({k: v for k, v in n.items() if k != "_id"})
+    unread = await db.notifications.count_documents({"user_id": user["id"], "read_at": None})
+    return {"notifications": items, "unread_count": unread, "count": len(items)}
+
+
+@api.post("/notifications/{nid}/read")
+async def mark_notification_read(nid: str, user: dict = Depends(get_current_user)):
+    res = await db.notifications.update_one(
+        {"id": nid, "user_id": user["id"]},
+        {"$set": {"read_at": now_iso()}},
+    )
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    return {"ok": True}
+
+
+@api.post("/notifications/read-all")
+async def mark_all_notifications_read(user: dict = Depends(get_current_user)):
+    await db.notifications.update_many(
+        {"user_id": user["id"], "read_at": None},
+        {"$set": {"read_at": now_iso()}},
+    )
+    return {"ok": True}
 
 
 # ---------- APP WIRING ----------
@@ -1186,6 +1593,12 @@ async def ensure_indexes():
     await db.proposals.create_index("professional_id")
     await db.proposals.create_index("customer_id")
     await db.proposals.create_index([("project_id", 1), ("professional_id", 1)])
+    await db.messages.create_index("id", unique=True)
+    await db.messages.create_index([("project_id", 1), ("created_at", 1)])
+    await db.project_activity.create_index("id", unique=True)
+    await db.project_activity.create_index([("project_id", 1), ("created_at", -1)])
+    await db.notifications.create_index("id", unique=True)
+    await db.notifications.create_index([("user_id", 1), ("created_at", -1)])
 
 
 async def seed_user(email: str, password: str, full_name: str, phone: str, role: str, extras: Optional[dict] = None):

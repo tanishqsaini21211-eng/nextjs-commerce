@@ -100,6 +100,16 @@ export default function MyProposals() {
                     >
                       View project
                     </Link>
+                    {p.status === "accepted" && (
+                      <Link
+                        to={`/${role}/dashboard/workspace/${p.project_id}`}
+                        data-testid={`proposal-open-workspace-${p.id}`}
+                      >
+                        <Button size="sm" className="bg-[#c65d47] text-white hover:bg-[#a94a37]">
+                          Open Workspace
+                        </Button>
+                      </Link>
+                    )}
                     {(p.status === "submitted" || p.status === "under_review" || p.status === "shortlisted") && (
                       <Button size="sm" variant="ghost" className="text-red-600 hover:bg-red-50" onClick={() => withdraw(p.id)} data-testid={`proposal-withdraw-${p.id}`}>
                         Withdraw

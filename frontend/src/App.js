@@ -24,6 +24,8 @@ import ProjectDetail from "@/pages/projects/ProjectDetail";
 import ProjectMarketplace from "@/pages/marketplace/ProjectMarketplace";
 import MarketplaceProjectDetail from "@/pages/marketplace/MarketplaceProjectDetail";
 import MyProposals from "@/pages/marketplace/MyProposals";
+import Workspace from "@/pages/workspace/Workspace";
+import Notifications from "@/pages/notifications/Notifications";
 
 function RoleDashboardRoute({ role }) {
   return (
@@ -102,6 +104,12 @@ function App() {
           <Route path="/contractor/dashboard/discover" element={<ProtectedRoute roles={["contractor"]}><ProjectMarketplace /></ProtectedRoute>} />
           <Route path="/contractor/dashboard/discover/:id" element={<ProtectedRoute roles={["contractor"]}><MarketplaceProjectDetail /></ProtectedRoute>} />
           <Route path="/contractor/dashboard/quotations" element={<ProtectedRoute roles={["contractor"]}><MyProposals /></ProtectedRoute>} />
+
+          {/* Phase 4 · Workspace + notifications */}
+          <Route path="/customer/dashboard/workspace/:id" element={<ProtectedRoute roles={["customer"]}><Workspace /></ProtectedRoute>} />
+          <Route path="/designer/dashboard/workspace/:id" element={<ProtectedRoute roles={["designer"]}><Workspace /></ProtectedRoute>} />
+          <Route path="/contractor/dashboard/workspace/:id" element={<ProtectedRoute roles={["contractor"]}><Workspace /></ProtectedRoute>} />
+          <Route path="/notifications" element={<ProtectedRoute><Notifications /></ProtectedRoute>} />
 
           <Route
             path="/profile"

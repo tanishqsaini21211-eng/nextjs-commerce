@@ -92,6 +92,15 @@ export default function ProjectDetail() {
             <p className="mt-1 text-sm text-neutral-500">{scopeLabel(p.scope)}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {p.selected_professional_id && (
+              <Button
+                className="bg-[#c65d47] text-white hover:bg-[#a94a37]"
+                onClick={() => nav(`/customer/dashboard/workspace/${id}`)}
+                data-testid="detail-open-workspace"
+              >
+                Open Workspace <Sparkles className="ml-1 h-3.5 w-3.5" />
+              </Button>
+            )}
             {p.status === "draft" && (
               <>
                 <Button variant="outline" onClick={() => nav(`/customer/dashboard/projects/${id}/edit`)} data-testid="detail-edit"><Pencil className="mr-1 h-3.5 w-3.5" /> Edit</Button>

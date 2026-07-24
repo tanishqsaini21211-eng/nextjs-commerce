@@ -1,0 +1,88 @@
+{
+  "summary": "Phase 4 (Workspace + Messaging + Files + Activity + Notifications) end-to-end verification. 37/37 new pytest cases in phase4_workspace_test.py all pass. 46/46 Phase 3 regression pytest still green after updating accept assertion (now expects project.status='professional_selected' per Phase 4 spec). Frontend e2e verified: designer sidebar Notifications link + badge (3 unread), /notifications page (dots + mark-all), MyProposals row Open Workspace, Workspace with 4 tabs (Overview/Messages/Files/Activity), msg-input/msg-send, ws-upload-btn, tab-activity-panel, customer detail-open-workspace on professional_selected project, customer ws-transition buttons (Discussion, Cancelled) render per role matrix, RBAC redirect for customer→/designer/dashboard/workspace. Backend privacy verified: customer email/phone never exposed on /workspace/{pid} or /projects/{pid}/messages endpoints, even to the accepted pro.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/customer/dashboard/workspace/{id} @ 390×844", "issues": ["Horizontal overflow of 88px on mobile viewport (document.scrollWidth − clientWidth = 88px). Likely caused by the Overview cards (Selected Professional / Customer / Accepted Proposal) or the tab row not shrinking to container width. Not a blocker but breaks the mobile-clean design goal."]}
+    ]
+  },
+  "verification_results": {
+    "backend_tests": {
+      "file": "/app/backend/tests/phase4_workspace_test.py",
+      "total": 37,
+      "passed": 37,
+      "failed": 0,
+      "coverage": [
+        "Regression smoke: login all 3 roles, GET /api/services, GET /api/marketplace/projects, customer POST/publish /api/projects",
+        "POST /api/proposals/{pid}/accept as customer owner: proposal→accepted, project→professional_selected, selected_professional_id + selected_proposal_id set",
+        "Other pending proposals auto-flip to 'rejected' with auto_rejected=True",
+        "Accepted pro receives notification kind='proposal_accepted'; auto-rejected pros receive kind='proposal_rejected'",
+        "GET /api/workspace/{pid}: customer OK, accepted pro OK, non-selected pro→403, anonymous→401, published-no-selected-pro→400, shape includes role/project/professional/customer/accepted_proposal/counts/files/allowed_transitions",
+        "PRIVACY: customer public payload contains only full_name/city/state/profile_photo — email and phone absent",
+        "POST /projects/{pid}/messages: 200, sender_role+read_by[self] set, first message auto-bumps professional_selected→discussion with status_changed activity, notification kind='new_message' created for recipient",
+        "GET /projects/{pid}/messages: chronological ASC; reading marks messages sent by other user with caller.id in read_by",
+        "Non-participant → 403 on send/list; response body contains no customer email string",
+        "GET /projects/{pid}/activity: chronological DESC, includes proposal_submitted + proposal_accepted + status_changed + file_uploaded",
+        "POST /projects/{pid}/status role matrix: pro discussion→in_progress→awaiting_customer_review, customer awaiting_customer_review→revision_required + →completed, pro revision→in_progress, customer illegal discussion→completed → 400",
+        "Every status transition creates activity + notification to the OTHER participant",
+        "POST /projects/{pid}/files/upload: pro OK (uploaded_by_role=designer), customer OK (uploaded_by_role=customer), non-participant→403, >5MB payload→400, activity 'file_uploaded' recorded",
+        "GET /projects/{pid}/files returns list with role tags",
+        "GET /notifications: only_unread=true filter honored (unread_count/read_at=null); user isolation — no cross-user leak in returned user_id",
+        "POST /notifications/{id}/read: non-owner→404, owner→200; POST /notifications/read-all clears unread_count to 0",
+        "Mongo indexes present: messages(id unique + project_id+created_at), project_activity(id unique + project_id+created_at desc), notifications(id unique + user_id+created_at desc)"
+      ]
+    },
+    "regression_phase3": {
+      "file": "/app/backend/tests/phase3_proposals_test.py",
+      "total": 46,
+      "passed": 46,
+      "failed": 0,
+      "note": "Updated TestCustomerActions.test_accept_makes_project_active to assert project.status=='professional_selected' and selected_professional_id set (Phase 4 spec change). Test method name kept for continuity."
+    },
+    "frontend_e2e": {
+      "designer_sidebar": "PASS — side-notifications link present, side-notif-badge shows '3' unread; badge polls /api/notifications?only_unread=true (component wired in DashboardLayout).",
+      "notifications_page": "PASS — /notifications renders notifications-page with 3 notif-dot-* elements, notif-mark-all button present.",
+      "myproposals_open_workspace": "PASS — /designer/dashboard/proposals shows 2 proposal-open-workspace-* buttons; clicking opens /designer/dashboard/workspace/{project_id}.",
+      "workspace_tabs": "PASS — workspace-page renders with tab-overview, tab-messages, tab-files, tab-activity. Messages tab has msg-input + msg-send. Files tab has ws-upload-btn. Activity tab has tab-activity-panel showing chronological status_changed/proposal_accepted/proposal_submitted entries.",
+      "status_transitions_rendering": "PASS — On COMPLETED project (terminal state) 0 ws-transition-* buttons render (correct). On customer-side professional_selected project, customer sees ws-transition-discussion + ws-transition-cancelled (matches STATUS_TRANSITIONS matrix).",
+      "customer_detail_open_workspace": "PASS — /customer/dashboard/projects/{id} on a project with selected_professional_id renders detail-open-workspace button that opens /customer/dashboard/workspace/{id}, and workspace-page renders successfully.",
+      "customer_side_notifications": "PASS — sidebar shows side-notifications with badge '21' unread for demo customer.",
+      "rbac_redirect": "PASS — customer navigating to /designer/dashboard/workspace/anything gets redirected to /customer/dashboard.",
+      "mobile_390": "PARTIAL — /notifications @390 has 0px overflow (clean). /customer/dashboard/workspace/{id} @390 has 88px horizontal overflow — Overview cards or tab row not shrinking cleanly. Reported under design_issues."
+    }
+  },
+  "test_report_links": [
+    "/app/backend/tests/phase4_workspace_test.py",
+    "/app/backend/tests/phase3_proposals_test.py",
+    "/app/test_reports/pytest/phase4_workspace_results.xml"
+  ],
+  "action_items": [
+    "MEDIUM: Fix 88px horizontal overflow on /customer/dashboard/workspace/{id} @390 viewport. Likely fix — add `min-w-0` and `overflow-x-auto` on the tab row + shrink the Overview cards' inner grid to `grid-cols-1` under sm breakpoint, and ensure the workspace-page container uses `max-w-full`/`w-full` not a fixed min-width."
+  ],
+  "critical_code_review_comments": [
+    "server.py is now 1675 lines (grew ~410 in Phase 4). Splitting Phase 4 endpoints (workspace/messages/activity/status/files/notifications) into a dedicated router (e.g. routers/workspace.py + routers/notifications.py) would materially improve maintainability before Phase 5.",
+    "`_get_workspace_project` uses a single 403 error string 'You don\\'t have access to this project workspace.' — good. But it 403s BEFORE checking selected_professional_id (line 1308) — meaning a non-participant on a published-no-pro project gets 403 rather than 400. That's the correct precedence and matches the tests, but worth documenting the ordering rule.",
+    "Message send endpoint auto-bumps professional_selected→discussion inline but does not use STATUS_TRANSITIONS matrix — this is fine (it's an implicit system transition) but the activity 'status_changed' payload notes {from:'professional_selected', to:'discussion'} identical to a manual transition. Consider a distinct kind ('discussion_auto_started') so audit UIs can tell them apart.",
+    "POST /notifications/{id}/read returns 404 for both non-existent AND non-owner cases. This is intentional (avoids leaking notification existence) but the test explicitly relies on this. Add an inline comment so future refactors don't 'fix' it to 403.",
+    "MAX_FILES_PER_PROJECT * 4 (line 1490) is a magic multiplier. Extract into a named constant WORKSPACE_MAX_FILES_PER_PROJECT.",
+    "`_create_notification` writes 'user_id' but list endpoint filters by user_id — good. But there is no index guaranteeing (user_id, read_at) partial for the unread count query on large volumes. The compound (user_id, created_at desc) is fine for now, but consider a partial index {read_at: null} for large-tenant scale.",
+    "Frontend Workspace.js at 394 lines is fine, but the mobile overflow bug suggests the top-level responsive layout could be simplified — the 4-tab TabsList should use `overflow-x-auto` explicitly on sm.",
+    "Existing UI has full data-testid coverage on all key elements — workspace-page, tab-*, tab-*-panel, msg-input/send, ws-upload-btn, ws-file-input, ws-file-*, ws-transition-*, side-notifications, side-notif-badge, notifications-page, notif-dot-*, notif-mark-all, proposal-open-workspace-*, detail-open-workspace. Excellent testability."
+  ],
+  "updated_files": [
+    "/app/backend/tests/phase4_workspace_test.py (new — 37 pytest cases)",
+    "/app/backend/tests/phase3_proposals_test.py (updated accept-assertion for Phase 4 spec: project→'professional_selected' and selected_professional_id set)"
+  ],
+  "success_rate": {"backend": "100% (37/37 Phase 4 + 46/46 Phase 3 regression)", "frontend": "95% (only mobile workspace overflow deviation)"},
+  "test_credentials": "customer@rachivo.com / Demo@123, designer@rachivo.com / Demo@123, contractor@rachivo.com / Demo@123 — restored/unchanged. Passwords remained Demo@123 throughout run (seed_user auto-restores if hash mismatches).",
+  "seed_data_creation": "During run: 3 fresh professionals (test.p4.designer.*, test.p4.contractor.*, test.p4.designer2.*), 4+ TEST P4 published projects, 5+ proposals in various states, several messages + status transitions (culminating in one completed flow), 4+ file uploads, and dozens of notifications. All prefixed TEST for cleanup.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Phase 4 backend + frontend fully green. To run: `pytest backend/tests/phase4_workspace_test.py` (uses pytest.ini default xdist loadscope, ~7s). Regression: `pytest -o addopts='' backend/tests/phase3_proposals_test.py` (must run serially — shared session flow_state fixture, 12s). Only outstanding issue is 88px horizontal overflow on /customer/dashboard/workspace/{id} @390 mobile — see action_items. server.py has crossed 1675 lines — strongly recommend main agent extract Phase 4 endpoints into routers before Phase 5.",
+  "rca of the issue": "Mobile workspace overflow (88px @390): observed on /customer/dashboard/workspace/{id}. Root cause is likely the Workspace Overview grid or the shadcn TabsList at fixed min-width — under sm breakpoint the inner content exceeds viewport by ~88px. Reproduce: login as customer, open a project with selected_professional_id (found /customer/dashboard/projects/62fdb9cc-7a0c-40b0-bd13-9a324322d8e1), click detail-open-workspace at 390px viewport, evaluate document.documentElement.scrollWidth - clientWidth → 88. Mitigation: add overflow-x-auto + min-w-0 on the tab row, force grid-cols-1 on sm for Overview cards, and remove any explicit min-width in Workspace.js."
+}
